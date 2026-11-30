@@ -25,7 +25,9 @@ mod tests;
 mod timer;
 pub use example::EXAMPLE;
 pub(crate) use file::FileT;
-use file::{Amount, ArchiveT, DataT, IndexT, IssuesT, LogT, ModelT, QueueT, RequestsT, TrackerT};
+use file::{
+    Amount, ArchiveT, DataT, IndexT, IssuesT, LogT, ModelT, QueueT, RequestsT, TrackerT, WindowT,
+};
 pub use file::{parse_bytes, parse_days};
 pub use issues::{Archive, Bodies, Group, Index, Level, Tracker, TrackerKind};
 use issues::{tracker_name_ok, tracker_of};

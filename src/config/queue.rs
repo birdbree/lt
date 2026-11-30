@@ -23,6 +23,11 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: a queue's name is letters, digits, - and _, and not \"default\" ([queue] is)"
             );
         }
+        if !n.windows.is_empty() || n.held.enabled.is_some() {
+            bail!(
+                "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
+            );
+        }
         if !n.groups.is_empty() || n.group.is_some() {
             bail!(
                 "{at}: [queues.{name}]: groups are [queue]'s; a group names its queue with uses_queue = {name:?}"
@@ -89,9 +94,69 @@ pub(super) fn queues_of(
             },
         );
     }
+    let mut windows = std::collections::BTreeMap::new();
+    for (name, w) in &q.windows {
+        windows.insert(name.clone(), window_of(name, w, at)?);
+    }
     Ok(crate::queue::Queues {
         default,
         named: out,
+        windows,
+        held_off: q.held.enabled == Some(false),
+    })
+}
+
+/// `[queue.windows.NAME]`, checked: its times, its days, how many at once.
+fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::window::Window> {
+    use crate::queue::window::{DAYS, Window, after, time_of_day};
+    let t = format!("{at}: [queue.windows.{name}]");
+    if !tracker_name_ok(name) {
+        bail!("{t}: a window's name is letters, digits, - and _");
+    }
+    let time = |v: &Option<String>, key: &str| -> Result<Option<u16>> {
+        v.as_ref()
+            .map(|s| {
+                time_of_day(s).ok_or_else(|| {
+                    Error(format!(
+                        "{t} {key} = {s:?}: a time of day, two digits each (\"08:30\")"
+                    ))
+                })
+            })
+            .transpose()
+    };
+    let (Some(from), Some(until)) = (time(&w.from, "from")?, time(&w.until, "until")?) else {
+        bail!("{t}: from and until are both needed (\"00:05\", \"08:30\")");
+    };
+    if from == until {
+        bail!("{t}: from and until are the same time: a window must last");
+    }
+    let end_by = time(&w.end_by, "end_by")?;
+    if let Some(e) = end_by
+        && after(from, e) < after(from, until)
+    {
+        bail!("{t}: end_by comes before until (each is the first such time after from)");
+    }
+    let mut days = [w.days.is_none(); 7];
+    for d in w.days.iter().flatten() {
+        let Some(i) = DAYS.iter().position(|x| x == d) else {
+            bail!("{t} days: {d:?} is none of {}", DAYS.join(", "));
+        };
+        days[i] = true;
+    }
+    if !days.contains(&true) {
+        bail!("{t} days = []: a window of no day opens never");
+    }
+    let at_once = w.at_once.unwrap_or(1);
+    if at_once == 0 {
+        bail!("{t} at_once = 0: at least 1");
+    }
+    Ok(Window {
+        name: name.to_string(),
+        from,
+        until,
+        end_by,
+        days,
+        at_once,
     })
 }
 
