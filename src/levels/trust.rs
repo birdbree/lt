@@ -393,6 +393,21 @@ pub const CONFIG: &[Rule] = &[
     ),
     rule("{queue}.say", Never, "what a waiter says"),
     rule(
+        "queue.windows",
+        Never,
+        "when runs held for later may start: it only ever makes them wait",
+    ),
+    rule(
+        "queue.held.enabled",
+        Never,
+        "whether runs may be held for later: it runs nothing by itself",
+    ),
+    rule(
+        "queue.held.env",
+        Always,
+        "writes the values of the variables it names to disk with each run held",
+    ),
+    rule(
         "queue.group",
         Changed,
         "puts runs in another group than a farther level does",
@@ -1090,6 +1105,14 @@ mod tests {
         (
             "queues.*.groups",
             "a group is [queue]'s: the configuration refuses it under [queues.NAME]",
+        ),
+        (
+            "queues.*.windows",
+            "a window is [queue]'s: the configuration refuses it under [queues.NAME]",
+        ),
+        (
+            "queues.*.held",
+            "held runs are [queue]'s: the configuration refuses them under [queues.NAME]",
         ),
     ];
 
