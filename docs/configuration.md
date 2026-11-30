@@ -287,6 +287,10 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 | Key | Default | What it does |
 | --- | --- | --- |
 | `enabled` | `true` | `false`: no run is held, and `lt queue hold` and `held` say so |
+| `env` | `[]` | `["CARGO_TARGET_DIR"]`: variables a held run keeps as they were when it was held (unset where they were unset), whatever the environment that later starts it has. `PATH`, kept as held with the shims first, and lt's own `LINEAR_TIME_*` are kept by lt itself and refused here |
+
+What `env` names is written to disk as it is, in a file readable by you alone; so name no
+variable that holds a secret.
 
 **lt 1.0 refuses these keys.** It reads its configuration strictly, so a file that holds
 `[queue.windows.NAME]` or `[queue.held]` is refused whole by an `lt` older than 1.1, at every

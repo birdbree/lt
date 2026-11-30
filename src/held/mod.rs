@@ -13,12 +13,19 @@
 //! directory, which the system makes for one caller alone; the one refused tries the next.
 //! A held run of another checkout is never seen: the state is this checkout's, its identity
 //! checked as the configuration is read.
+//!
+//! **What it runs with** is what was kept when it was held, since whatever starts it later (a
+//! login item's process, a person's shell) has an environment of its own: `PATH` as it was,
+//! `LINEAR_TIME_CONFIG` where it was set, the group, and the variables `[queue.held] env`
+//! names, each as it was or as unset ([`env_for`]). Their values are on disk as they were, so
+//! each run's directory and `run.json` are the user's alone (0700, 0600).
 
 pub mod commands;
 pub mod plan;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -27,9 +34,14 @@ use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::name::{Name, of};
 
+/// The form of `run.json` this lt writes: a later one adds to it under a higher number.
+pub const FORM: u32 = 1;
+
 /// What to run, and why: `run.json`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Held {
+    /// Its form ([`FORM`]).
+    pub form: u32,
     pub id: u64,
     pub kind: String,
     pub argv: Vec<String>,
@@ -45,6 +57,41 @@ pub struct Held {
     /// When it was held (seconds since the epoch).
     pub added: f64,
     pub host: String,
+    /// `PATH` when it was held (None: it was unset).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `LINEAR_TIME_CONFIG` when it was held, where it was set: which configuration it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+    /// Each variable `[queue.held] env` named, as it was (None: unset).
+    #[serde(default)]
+    pub env: BTreeMap<String, Option<String>>,
+}
+
+/// The environment a held run runs with, over the one that starts it: each name with its value,
+/// or None to unset it. `PATH` as it was held with the checkout's shims directory first (once,
+/// whether or not it was there); the group and the configuration as held, unset where they were
+/// not; `LINEAR_TIME_DEPTH` never carried (a held run is no run's child); each named variable as
+/// it was, unset where it was unset, whatever the starter's environment has.
+pub fn env_for(run: &Held, shims: Option<&Path>) -> Vec<(String, Option<String>)> {
+    let mut out = vec![];
+    let mut path: Vec<String> = vec![];
+    if let Some(s) = shims {
+        path.push(s.display().to_string());
+    }
+    for d in run.path.as_deref().unwrap_or("").split(':') {
+        if !d.is_empty() && !path.iter().any(|p| p == d) {
+            path.push(d.to_string());
+        }
+    }
+    out.push(("PATH".to_string(), Some(path.join(":"))));
+    out.push(("LINEAR_TIME_GROUP".to_string(), run.group.clone()));
+    out.push(("LINEAR_TIME_CONFIG".to_string(), run.config.clone()));
+    out.push(("LINEAR_TIME_DEPTH".to_string(), None));
+    for (k, v) in &run.env {
+        out.push((k.clone(), v.clone()));
+    }
+    out
 }
 
 /// One change of a held run's state: `events.jsonl`'s line.
@@ -138,7 +185,8 @@ pub fn add(state_dir: &Path, mut run: Held, by: Option<&str>) -> Result<Held> {
     run.id = id;
     let dir = run_dir(&held, id)?;
     let text = serde_json::to_vec_pretty(&run).map_err(|e| Error(e.to_string()))?;
-    fsutil::write_by_rename(&dir.join("run.json"), &text)?;
+    // The user's alone: it may hold values of the variables it keeps.
+    fsutil::write_by_rename_mode(&dir.join("run.json"), &text, 0o600)?;
     event(state_dir, id, "held", run.added, by)?;
     Ok(run)
 }

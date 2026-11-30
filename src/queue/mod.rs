@@ -167,6 +167,8 @@ pub struct Queues {
     pub windows: BTreeMap<String, window::Window>,
     /// `[queue.held] enabled = false`: no run is held, and no window read.
     pub held_off: bool,
+    /// `[queue.held] env`: the variables a held run keeps, as they were when it was held.
+    pub held_env: Vec<String>,
 }
 
 /// The group a run is in: the flag's or its shim's, else `LINEAR_TIME_GROUP`, else the

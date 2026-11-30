@@ -92,9 +92,23 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         rel.display().to_string()
     };
     let state = crate::state::ensure(&c.root)?;
+    let var = |k: &str| -> Result<Option<String>> {
+        match std::env::var(k) {
+            Ok(v) => Ok(Some(v)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                bail!("{k} is not UTF-8 text: a held run keeps it as text, so it cannot be held")
+            }
+        }
+    };
+    let mut env = std::collections::BTreeMap::new();
+    for k in &c.queue.held_env {
+        env.insert(k.clone(), var(k)?);
+    }
     let run = super::add(
         &state,
         Held {
+            form: super::FORM,
             id: 0,
             kind: h.kind.to_string(),
             argv: h.argv.to_vec(),
@@ -105,6 +119,9 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             group: crate::queue::group_of(&c.queue, None),
             added: clock.epoch(),
             host: crate::fsutil::hostname(),
+            path: var("PATH")?,
+            config: var(crate::levels::ENV_CONFIG)?.filter(|v| !v.is_empty()),
+            env,
         },
         h.asker,
     )?;
@@ -209,6 +226,19 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     if let Some(g) = &r.group {
         println!("  group: {g}");
     }
+    // By name, never by value: the values are the user's, on disk only.
+    let kept: Vec<String> = std::iter::once(if r.path.is_some() {
+        "PATH (as held, the shims first)".to_string()
+    } else {
+        "PATH (unset when held: the shims alone)".to_string()
+    })
+    .chain(r.config.as_ref().map(|_| "LINEAR_TIME_CONFIG".to_string()))
+    .chain(r.env.iter().map(|(k, v)| match v {
+        Some(_) => k.clone(),
+        None => format!("{k} (unset)"),
+    }))
+    .collect();
+    println!("  environment kept: {}", kept.join(", "));
     for ev in &e.events {
         let by = ev
             .by

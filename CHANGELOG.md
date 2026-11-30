@@ -17,8 +17,9 @@ keeps are what a version number promises.
   start and end, and warnings where the window will not fit them, where a run has no estimate,
   and where an estimate is borrowed from runs of another kind); `lt queue show N` and
   `lt queue cancel N`; `{{queue start #N}}` and `{{queue end #N}}` in the stamps;
-  `[queue.held] enabled = false` turns it off. Held runs are kept in your state for the
-  checkout (`held/N/`).
+  `[queue.held] enabled = false` turns it off; `[queue.held] env` names the variables a held
+  run keeps as they were when it was held (with `PATH`, which it always keeps). Held runs are
+  kept in your state for the checkout (`held/N/`), readable by you alone.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

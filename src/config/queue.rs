@@ -103,7 +103,28 @@ pub(super) fn queues_of(
         named: out,
         windows,
         held_off: q.held.enabled == Some(false),
+        held_env: held_env(q.held.env.as_deref().unwrap_or_default(), at)?,
     })
+}
+
+/// `[queue.held] env`: variables' names, never PATH or lt's own, which lt keeps itself.
+fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
+    for n in names {
+        let ok = n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !ok {
+            bail!("{at}: [queue.held] env: {n:?} is no variable's name (letters, digits and _)");
+        }
+        if n == "PATH" || n.starts_with("LINEAR_TIME") {
+            bail!(
+                "{at}: [queue.held] env: {n} is kept by lt itself (PATH as it was, the shims first; the group; the configuration): leave it out"
+            );
+        }
+    }
+    let mut v = names.to_vec();
+    v.sort();
+    v.dedup();
+    Ok(v)
 }
 
 /// `[queue.windows.NAME]`, checked: its times, its days, how many at once.

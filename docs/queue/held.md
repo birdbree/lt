@@ -30,6 +30,12 @@ A held run is kept with the working directory it was held from (inside the proje
 kind, its command, the group it is in (`LINEAR_TIME_GROUP`, or `[queue] group`) and when it
 was held. Where only one window is set, `--window` may be left out.
 
+**What it runs with.** Whatever starts it later has an environment of its own, so a held run
+keeps what it needs from the moment it was held: `PATH` (run with this checkout's shims first),
+`LINEAR_TIME_CONFIG` where it was set, its group, and each variable `[queue.held] env` names,
+as it was or as unset. Those values are written to disk as they are, readable by you alone:
+name no variable that holds a secret. `lt queue show` lists them by name, never by value.
+
 ## The plan
 
 `lt queue held` prints each window's plan: its held runs in the order they were held, `at_once`

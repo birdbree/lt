@@ -295,6 +295,51 @@ mod held {
         );
     }
 
+    /// What a held run will run with is kept as it was: the named variables, set or unset, `PATH`,
+    /// the configuration's variable; on disk for the user alone; shown by name, never by value.
+    #[test]
+    fn a_held_run_keeps_its_environment_for_the_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = project(&format!(
+            "{NIGHT}[queue.held]\nenv = [\"LT_HELD_SET\", \"LT_HELD_UNSET\"]\n"
+        ));
+        let mut c = p.command(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        c.env("LT_HELD_SET", "kept value")
+            .env_remove("LT_HELD_UNSET");
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let dir = p.state_dir().join("held").join("1");
+        let run: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).unwrap()).unwrap();
+        assert_eq!(run["form"], 1, "{run}");
+        assert_eq!(run["env"]["LT_HELD_SET"], "kept value", "{run}");
+        assert!(
+            run["env"]["LT_HELD_UNSET"].is_null() && run["env"].get("LT_HELD_UNSET").is_some(),
+            "{run}"
+        );
+        assert!(run["path"].is_string(), "{run}");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join("run.json")), 0o600);
+        let show = p.ok(&["queue", "show", "1"]);
+        assert!(
+        show.contains("environment kept: PATH (as held, the shims first), LT_HELD_SET, LT_HELD_UNSET (unset)"),
+        "{show}"
+    );
+        assert!(!show.contains("kept value"), "{show}");
+    }
+
+    #[test]
+    fn lts_own_variables_and_path_are_not_named_in_env() {
+        for name in ["PATH", "LINEAR_TIME_GROUP", "LINEAR_TIME_DEPTH"] {
+            let p = Project::new(Some(&format!("[queue.held]\nenv = [\"{name}\"]\n")));
+            let e = p.fails(&["now"]);
+            assert!(e.contains(&format!("{name} is kept by lt itself")), "{e}");
+        }
+        let p = Project::new(Some("[queue.held]\nenv = [\"A-B\"]\n"));
+        assert!(p.fails(&["now"]).contains("is no variable's name"));
+    }
+
     /// Two writers holding at once get a number each, never one between them.
     #[test]
     fn two_holders_at_once_take_two_numbers() {

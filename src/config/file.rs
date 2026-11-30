@@ -54,6 +54,7 @@ pub(super) struct WindowT {
 #[serde(deny_unknown_fields, default)]
 pub(super) struct HeldT {
     pub(super) enabled: Option<bool>,
+    pub(super) env: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]

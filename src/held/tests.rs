@@ -11,6 +11,7 @@ use crate::timer::Estimate;
 fn entry(id: u64, kind: &str) -> Entry {
     Entry {
         run: Held {
+            form: super::FORM,
             id,
             kind: kind.into(),
             argv: vec!["true".into()],
@@ -21,6 +22,9 @@ fn entry(id: u64, kind: &str) -> Entry {
             group: None,
             added: 0.0,
             host: "h".into(),
+            path: Some("/usr/bin:/bin".into()),
+            config: None,
+            env: std::collections::BTreeMap::new(),
         },
         state: State::Held,
         events: vec![Event {
@@ -138,5 +142,43 @@ fn a_state_is_the_fold_of_its_events_and_an_unknown_one_changes_nothing() {
     assert_eq!(
         super::state_of(&[ev("held"), ev("cancelled")]),
         State::Cancelled
+    );
+}
+
+fn env_of(run: &Held, shims: Option<&str>) -> std::collections::BTreeMap<String, Option<String>> {
+    super::env_for(run, shims.map(std::path::Path::new))
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn a_held_run_runs_with_what_it_was_held_with() {
+    let mut e = entry(1, "ci");
+    e.run.group = Some("night-owls".into());
+    e.run.env.insert("SET".into(), Some("one".into()));
+    e.run.env.insert("UNSET".into(), None);
+    let env = env_of(&e.run, Some("/state/shims"));
+    assert_eq!(env["PATH"].as_deref(), Some("/state/shims:/usr/bin:/bin"));
+    assert_eq!(env["SET"].as_deref(), Some("one"));
+    // Unset when held: unset when run, whatever the starter's environment has.
+    assert_eq!(env["UNSET"], None);
+    assert!(env.contains_key("UNSET"));
+    assert_eq!(env["LINEAR_TIME_GROUP"].as_deref(), Some("night-owls"));
+    assert_eq!(env["LINEAR_TIME_CONFIG"], None);
+    assert_eq!(env["LINEAR_TIME_DEPTH"], None);
+}
+
+#[test]
+fn the_shims_go_first_once_whether_or_not_they_were_on_path() {
+    let mut e = entry(1, "ci");
+    e.run.path = Some("/usr/bin:/state/shims:/bin".into());
+    assert_eq!(
+        env_of(&e.run, Some("/state/shims"))["PATH"].as_deref(),
+        Some("/state/shims:/usr/bin:/bin")
+    );
+    e.run.path = None;
+    assert_eq!(
+        env_of(&e.run, Some("/state/shims"))["PATH"].as_deref(),
+        Some("/state/shims")
     );
 }

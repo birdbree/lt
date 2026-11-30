@@ -27,13 +27,15 @@ pub fn make_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir).map_err(|e| io(dir, &e))
 }
 
-/// A directory made only where none is: true where this call made it, false where one was
-/// there (another writer's, as a rule). The system makes it or refuses whole, so two writers
-/// asking for one name at once get one each of true and false: a name taken without a lock.
+/// A directory made only where none is, readable by the user alone (0700): true where this
+/// call made it, false where one was there (another writer's, as a rule). The system makes it
+/// or refuses whole, so two writers asking for one name at once get one each of true and
+/// false: a name taken without a lock.
 pub fn make_dir_new(dir: &Path) -> Result<bool> {
+    use std::os::unix::fs::DirBuilderExt;
     may_write_in(parent_of(dir), dir)?;
     make_dir(parent_of(dir))?;
-    match fs::create_dir(dir) {
+    match fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
         Err(e) => Err(io(dir, &e)),
