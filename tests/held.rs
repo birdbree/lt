@@ -343,10 +343,13 @@ mod held {
     fn lts_own_variables_and_path_are_not_named_in_env() {
         for name in ["PATH", "LINEAR_TIME_GROUP", "LINEAR_TIME_DEPTH"] {
             let p = Project::new(Some(&format!("[queue.held]\nenv = [\"{name}\"]\n")));
+            // A project's `env` waits for `lt allow`; once allowed, it is read, and refused.
+            p.ok(&["allow", "--yes"]);
             let e = p.fails(&["now"]);
             assert!(e.contains(&format!("{name} is kept by lt itself")), "{e}");
         }
         let p = Project::new(Some("[queue.held]\nenv = [\"A-B\"]\n"));
+        p.ok(&["allow", "--yes"]);
         assert!(p.fails(&["now"]).contains("is no variable's name"));
     }
 
