@@ -341,7 +341,12 @@ mod held {
 
     #[test]
     fn lts_own_variables_and_path_are_not_named_in_env() {
-        for name in ["PATH", "LINEAR_TIME_GROUP", "LINEAR_TIME_DEPTH"] {
+        for name in [
+            "PATH",
+            "LINEAR_TIME_GROUP",
+            "LINEAR_TIME_DEPTH",
+            "LINEAR_TIME_CONFIG",
+        ] {
             let p = Project::new(Some(&format!("[queue.held]\nenv = [\"{name}\"]\n")));
             // A project's `env` waits for `lt allow`; once allowed, it is read, and refused.
             p.ok(&["allow", "--yes"]);
@@ -351,6 +356,83 @@ mod held {
         let p = Project::new(Some("[queue.held]\nenv = [\"A-B\"]\n"));
         p.ok(&["allow", "--yes"]);
         assert!(p.fails(&["now"]).contains("is no variable's name"));
+        // lt's own are `LINEAR_TIME_*`: a name that only begins alike is the user's.
+        Project::new(Some("[queue.held]\nenv = [\"LINEAR_TIMES\"]\n")).ok(&["now"]);
+    }
+
+    /// A kept variable's value, PATH's and the configuration's never leave the file: not in
+    /// `show`, `show --json`, `held --json` or `hold --json`.
+    #[test]
+    fn no_kept_value_is_printed_in_any_form() {
+        let p = project(&format!("{NIGHT}[queue.held]\nenv = [\"LT_MARK\"]\n"));
+        p.ok(&["allow", "--yes"]);
+        let mut c = p.command(&["queue", "hold", "--json", "--for", "a", "ci", "--", "true"]);
+        c.env("LT_MARK", "marker-6f1e");
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let run: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            run["env"]["LT_MARK"], "marker-6f1e",
+            "kept whole on disk: {run}"
+        );
+        let path = run["path"].as_str().unwrap().to_string();
+        let outs = [
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            p.ok(&["queue", "show", "1"]),
+            p.ok(&["queue", "show", "1", "--json"]),
+            p.ok(&["queue", "held", "--json"]),
+        ];
+        for out in &outs {
+            assert!(!out.contains("marker-6f1e"), "{out}");
+            assert!(!out.contains(&path), "PATH's value printed: {out}");
+        }
+        let v: serde_json::Value = serde_json::from_str(outs[2].trim()).unwrap();
+        assert_eq!(v["env"]["LT_MARK"], "kept", "{v}");
+        assert_eq!(v["path"], "kept", "{v}");
+    }
+
+    /// What lt prints of a held run's command and its words is redacted as the record's is;
+    /// on disk it is whole, or the run could not be started.
+    #[test]
+    fn a_held_runs_command_is_printed_redacted_and_kept_whole() {
+        let p = project(NIGHT);
+        let o = p.ok(&[
+            "queue",
+            "hold",
+            "--for",
+            "deploy with --password hunter2",
+            "--asker",
+            "ana",
+            "ci",
+            "--",
+            "deploy",
+            "--password",
+            "hunter2",
+        ]);
+        let outs = [
+            o,
+            p.ok(&["queue", "show", "1"]),
+            p.ok(&["queue", "show", "1", "--json"]),
+            p.ok(&["queue", "held"]),
+            p.ok(&["queue", "held", "--json"]),
+        ];
+        for out in &outs {
+            assert!(!out.contains("hunter2"), "{out}");
+        }
+        let run = std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap();
+        assert!(run.contains("hunter2"), "{run}");
+    }
+
+    #[test]
+    fn a_named_queue_refuses_every_held_key() {
+        let p = Project::new(Some("[queues.other.held]\nenv = [\"X\"]\n"));
+        assert!(
+            p.fails(&["now"])
+                .contains("windows and held runs are [queue]'s")
+        );
     }
 
     /// Two writers holding at once get a number each, never one between them.
