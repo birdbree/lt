@@ -30,6 +30,12 @@ keeps are what a version number promises.
   `[queue.held]` table that 1.0 does not know. Upgrade, or put the windows in your own file
   (`~/.config/linear-time/config.toml`) until everyone who reads the project's file has 1.1.
 
+### Fixed
+
+- `docs/configuration.md` said a `[queues.NAME]` table takes `[queue]`'s groups too; it never
+  did (lt refuses groups there and always has). The page now says that groups, windows and
+  held runs are `[queue]`'s alone.
+
 ## [1.0.0] - 2026-11-30
 
 The first release.
