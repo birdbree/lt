@@ -63,15 +63,19 @@ pub fn plan(
     mut estimate: impl FnMut(&str) -> Option<Estimate>,
 ) -> Plan {
     let from = opening.open.max(now);
-    let lanes = usize::try_from(window.at_once.max(1)).unwrap_or(1);
+    let mine: Vec<&Entry> = held
+        .iter()
+        .filter(|e| e.state == super::State::Held && e.run.window == window.name)
+        .collect();
+    // No more lanes than runs: `at_once` is the configuration's, the runs are what there is.
+    let lanes = usize::try_from(window.at_once.max(1))
+        .unwrap_or(1)
+        .min(mine.len().max(1));
     let (mut free, mut free_slow) = (vec![from; lanes], vec![from; lanes]);
     let mut rows = vec![];
     let mut warnings = vec![];
     let (mut none, mut borrowed) = (vec![], vec![]);
-    for e in held
-        .iter()
-        .filter(|e| e.state == super::State::Held && e.run.window == window.name)
-    {
+    for e in mine {
         let est = estimate(&e.run.kind);
         let (m, hi) = est.as_ref().map_or((0.0, 0.0), |e| (e.minutes, e.high));
         // The lane free first takes the next run, at the usual estimate and at the slow end.
@@ -139,7 +143,7 @@ pub fn plan(
     }
     if !borrowed.is_empty() {
         warnings.push(format!(
-            "{} {} only a borrowed estimate (from other runs than its kind's own): the times rest on it",
+            "{} {} an estimate from a wider family, not its kind's own: the times rest on it",
             borrowed.join(", "),
             if borrowed.len() == 1 { "has" } else { "have" }
         ));
@@ -165,8 +169,8 @@ pub fn estimate_words(r: &Row) -> String {
     };
     let basis = r.basis.as_deref().unwrap_or("");
     let own = match &r.borrowed {
-        Some(f) if f.is_empty() => ", borrowed from every run: not this kind's own".to_string(),
-        Some(f) => format!(", borrowed from `{f}`: not this kind's own"),
+        Some(f) if f.is_empty() => ", from every run, not this kind's own".to_string(),
+        Some(f) => format!(", from the wider family `{f}`, not this kind's own"),
         None => String::new(),
     };
     format!(

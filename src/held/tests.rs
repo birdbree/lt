@@ -79,7 +79,7 @@ fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
     assert_eq!(p.rows.len(), 3);
     assert!(estimate_words(&p.rows[0]).ends_with("from 4 runs of `x`)"));
     assert!(
-        estimate_words(&p.rows[1]).contains("borrowed from `long`: not this kind's own"),
+        estimate_words(&p.rows[1]).contains("from the wider family `long`, not this kind's own"),
         "{}",
         estimate_words(&p.rows[1])
     );
@@ -87,7 +87,7 @@ fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
     assert!(
         p.warnings
             .iter()
-            .any(|w| w.starts_with("#2 has only a borrowed estimate")),
+            .any(|w| w.starts_with("#2 has an estimate from a wider family")),
         "{:?}",
         p.warnings
     );
@@ -128,17 +128,18 @@ fn a_cancelled_run_or_another_windows_is_not_in_the_plan() {
 }
 
 #[test]
-fn a_state_is_the_fold_of_its_events_and_an_unknown_one_changes_nothing() {
+fn a_state_is_the_fold_of_its_events_and_an_unknown_one_leaves_it_alone() {
     let ev = |e: &str| Event {
         event: e.into(),
         t: 0.0,
         by: None,
     };
     assert_eq!(super::state_of(&[ev("held")]), State::Held);
-    assert_eq!(
-        super::state_of(&[ev("held"), ev("later-kind")]),
-        State::Held
-    );
+    let s = super::state_of(&[ev("held"), ev("started")]);
+    assert_eq!(s, State::Unknown("started".into()));
+    assert!(s.left_alone());
+    assert!(!State::Held.left_alone() && !State::Cancelled.left_alone());
+    assert!(State::Later(2).left_alone());
     assert_eq!(
         super::state_of(&[ev("held"), ev("cancelled")]),
         State::Cancelled
@@ -196,4 +197,53 @@ fn a_number_taken_by_another_is_passed_for_the_next() {
     assert_eq!(std::fs::read_dir(state.join("held/2")).unwrap().count(), 0);
     // And a directory made in the way of the very number it would take.
     assert!(!crate::fsutil::make_dir_new(&state.join("held/2")).unwrap());
+}
+
+/// No more lanes than runs, whatever `at_once` says; the runs still go side by side.
+#[test]
+fn the_lanes_are_no_more_than_the_runs() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now,
+        until: now + 3600.0,
+        end_by: now + 3600.0,
+    };
+    let mut w = window();
+    w.at_once = u32::MAX;
+    let p = plan(
+        &w,
+        o,
+        now,
+        &[entry(1, "ci"), entry(2, "ci")],
+        &clock,
+        |_| Some(est(10.0, None)),
+    );
+    assert!((p.rows[1].start - now).abs() < 1e-6);
+    assert!((p.end - (now + 600.0)).abs() < 1e-6);
+}
+
+/// A window whose `from` the zone's spring change moves past `until` opens at `until`.
+#[test]
+fn an_opening_never_opens_after_its_until() {
+    let clock = Clock::fixed("America/Chicago", "2031-03-04T10:00:00Z").unwrap();
+    let w = Window {
+        name: "gap".into(),
+        from: 150,
+        until: 180,
+        end_by: None,
+        days: [false, false, false, false, false, false, true],
+        at_once: 1,
+    };
+    let o = w.opening(&clock, clock.epoch()).unwrap();
+    assert!(o.open <= o.until, "{o:?}");
+}
+
+#[test]
+fn a_time_of_day_is_two_digits_each() {
+    use crate::queue::window::time_of_day;
+    assert_eq!(time_of_day("08:30"), Some(510));
+    for bad in ["+1:30", "8:30", "08:3", "-1:30", "08:+3", "24:00", "08:60"] {
+        assert_eq!(time_of_day(bad), None, "{bad}");
+    }
 }

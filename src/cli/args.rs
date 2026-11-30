@@ -166,7 +166,8 @@ pub(super) enum Cmd {
         /// One queue alone (`default` is `[queue]`'s; others are `[queues.NAME]`)
         #[arg(long, value_name = "NAME", global = true)]
         queue: Option<String>,
-        /// As JSON, one object per queue
+        /// As JSON: one object per queue; for `hold`, its number and its window's plan; for
+        /// `held`, the plans; for `show`, the run
         #[arg(long, global = true)]
         json: bool,
     },

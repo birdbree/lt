@@ -64,8 +64,10 @@ impl Window {
             };
             let end_by = self.end_by.map_or(Some(until), at).unwrap_or(until);
             if until > now {
+                // A `from` in the spring change's gap is moved past it, an `until` beside it
+                // may not be: never open after it starts nothing.
                 return Some(Opening {
-                    open,
+                    open: open.min(until),
                     until,
                     end_by,
                 });
@@ -78,7 +80,8 @@ impl Window {
 /// A time of day as the configuration writes it (`"08:30"`), as minutes since midnight.
 pub fn time_of_day(text: &str) -> Option<u16> {
     let (h, m) = text.split_once(':')?;
-    if h.len() != 2 || m.len() != 2 {
+    let two = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
+    if !two(h) || !two(m) {
         return None;
     }
     let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);

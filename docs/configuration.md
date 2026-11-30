@@ -280,14 +280,14 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 | `until` | (needed) | `"08:30"`: no held run is started after this |
 | `end_by` | `until` | `"09:00"`: when its runs should all have ended; the plan warns where they would not |
 | `days` | every day | `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`: the days it opens on |
-| `at_once` | `1` | how many of its held runs go at once |
+| `at_once` | `1` | how many of its held runs go at once, at most 64 |
 
 ### `[queue.held]`: runs held for later
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `enabled` | `true` | `false`: no run is held, and `lt queue hold` and `held` say so |
-| `env` | `[]` | `["CARGO_TARGET_DIR"]`: variables a held run keeps as they were when it was held (unset where they were unset), whatever the environment that later starts it has. `PATH`, kept as held with the shims first, and lt's own `LINEAR_TIME_*` are kept by lt itself and refused here |
+| `enabled` | `true` | `false`: no run is held, `lt queue hold` and `held` say so, and no stamp says when one would start; `show` and `cancel` still work |
+| `env` | `[]` | `["CARGO_TARGET_DIR"]`: variables a held run keeps as they were when it was held (unset where they were unset), whatever the environment that later starts it has. Refused here: `PATH` (kept by lt itself, as held, the shims first) and lt's own `LINEAR_TIME_*` (of which a held run keeps `LINEAR_TIME_CONFIG` and `LINEAR_TIME_GROUP`, and no other) |
 
 What `env` names is written to disk as it is, in a file readable by you alone; so name no
 variable that holds a secret.

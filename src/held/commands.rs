@@ -147,6 +147,8 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     for k in &c.queue.held_env {
         env.insert(k.clone(), var(k)?);
     }
+    let config = var(crate::levels::ENV_CONFIG)?.filter(|v| !v.is_empty());
+    super::hold_under(&state, config.as_deref())?;
     let run = super::add(
         &state,
         Held {
@@ -162,13 +164,33 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             added: clock.epoch(),
             host: crate::fsutil::hostname(),
             path: var("PATH")?,
-            config: var(crate::levels::ENV_CONFIG)?.filter(|v| !v.is_empty()),
+            config,
             env,
         },
         h.asker,
     )?;
-    let all = super::list(&state)?;
-    let p = plan_of(c, w, &clock, &all)?;
+    // A project's `env` not yet allowed kept nothing: said each time, or the run starts hours
+    // later without what it needs.
+    for held in c.levels.held.iter().filter(|x| x.key == "queue.held.env") {
+        eprintln!(
+            "lt: [queue.held] env in {} waits for `lt allow`: nothing it names was kept with #{}",
+            held.path.display(),
+            run.id
+        );
+    }
+    // Said before the plan is made, so a failure after it leaves no doubt that it is held.
+    if !json {
+        println!("held #{} for the window {}: {}", run.id, w.name, run.kind);
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
+    let p = super::list(&state)
+        .and_then(|all| plan_of(c, w, &clock, &all))
+        .map_err(|e| {
+            Error(format!(
+                "#{} is held all the same (`lt queue show {}`), but its window's plan could not be made: {e}",
+                run.id, run.id
+            ))
+        })?;
     if json {
         println!(
             "{}",
@@ -176,14 +198,6 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         );
         return Ok(());
     }
-    let row = p.rows.iter().find(|r| r.id == run.id);
-    println!(
-        "held #{} for the window {} ({}, {})",
-        run.id,
-        w.name,
-        run.kind,
-        row.map_or_else(|| "no estimate".into(), super::plan::estimate_words)
-    );
     for l in lines(&p, &clock) {
         println!("{l}");
     }
@@ -200,32 +214,47 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
         Some(_) => vec![window(c, only)?],
         None => c.queue.windows.values().collect(),
     };
-    if ws.is_empty() {
-        println!("no window is set ([queue.windows.NAME]), so nothing is held");
-        return Ok(());
-    }
-    let all = super::list(&c.state_dir)?;
-    let mut plans = vec![];
-    for w in ws {
-        plans.push(plan_of(c, w, &clock, &all)?);
-    }
-    // Held for a window no longer set: said, so it is not lost from sight.
+    let (all, half) = super::list_all(&c.state_dir);
+    // Held for a window no longer set: said whatever else is, so it is not lost from sight.
     let orphans: Vec<String> = all
         .iter()
         .filter(|e| e.state == State::Held && !c.queue.windows.contains_key(&e.run.window))
         .map(|e| format!("{} (for {:?})", e.tag(), e.run.window))
         .collect();
+    // A later lt's runs, and those half written: named, and left alone.
+    let alone: Vec<String> = all
+        .iter()
+        .filter(|e| e.state.left_alone())
+        .map(|e| format!("{}: {}", e.tag(), e.state.alone_words()))
+        .chain(
+            half.iter()
+                .map(|n| format!("#{n}: half written (no run.json), passed over")),
+        )
+        .collect();
+    let mut plans = vec![];
+    for w in &ws {
+        plans.push(plan_of(c, w, &clock, &all)?);
+    }
+    let overlaps = overlapping(&plans);
     if json {
         println!(
             "{}",
-            serde_json::json!({"plans": plans, "for_no_window": orphans})
+            serde_json::json!({"plans": plans, "for_no_window": orphans, "left_alone": alone, "overlapping": overlaps})
         );
         return Ok(());
+    }
+    if ws.is_empty() {
+        println!("no window is set ([queue.windows.NAME])");
     }
     for p in &plans {
         for l in lines(p, &clock) {
             println!("{l}");
         }
+    }
+    for (a, b) in &overlaps {
+        println!(
+            "warning: the windows {a} and {b} overlap and both hold runs: each is planned as if it had the machine alone"
+        );
     }
     if !orphans.is_empty() {
         println!(
@@ -233,7 +262,24 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
             orphans.join(", ")
         );
     }
+    for l in &alone {
+        println!("{l}");
+    }
     Ok(())
+}
+
+/// The pairs of windows whose openings overlap (from when each opens to when its runs should
+/// be done) and that both hold runs: each is planned on its own.
+fn overlapping(plans: &[Plan]) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for (i, a) in plans.iter().enumerate() {
+        for b in &plans[i + 1..] {
+            if !a.rows.is_empty() && !b.rows.is_empty() && a.open < b.end_by && b.open < a.end_by {
+                out.push((a.window.clone(), b.window.clone()));
+            }
+        }
+    }
+    out
 }
 
 fn entry(c: &Config, id: &str) -> Result<Entry> {
@@ -312,6 +358,9 @@ fn shown_argv(argv: &[String]) -> String {
 /// `lt queue cancel N`: a held run taken out before it runs.
 pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
     let e = entry(c, id)?;
+    if let State::Later(_) = e.state {
+        bail!("{} is {}", e.tag(), e.state.alone_words());
+    }
     if e.state != State::Held {
         bail!(
             "{} is {}, not held: nothing to cancel",
@@ -328,7 +377,13 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
 
 /// When a held run (`#N`) would start, or end, if its window opens on time: for a stamp.
 pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
+    if conf.queue.held_off {
+        bail!("runs are not held here: [queue.held] enabled = false, so none will start");
+    }
     let held = entry(conf, id)?;
+    if held.state.left_alone() {
+        bail!("{} is {}", held.tag(), held.state.alone_words());
+    }
     if held.state != State::Held {
         bail!("{} is {}: it will not start", held.tag(), held.state.word());
     }
@@ -360,6 +415,15 @@ pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
             held.tag(),
             before.kind,
             held.tag()
+        );
+    }
+    // Left for the next opening: when that is, no plan made now can say.
+    if row.start > plan.until {
+        bail!(
+            "{} would start after until ({}): left for the next opening, so when it would {} cannot be said",
+            held.tag(),
+            clock.show(plan.until, None),
+            if end { "end" } else { "start" }
         );
     }
     if end && row.minutes.is_none() {

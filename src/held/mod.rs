@@ -7,7 +7,11 @@
 //! `events.jsonl` (each change of its state with its time and who made it, appended without a
 //! lock as the record is). Its state is the fold of its events, so a writer stopped between
 //! two lines leaves a state the next reader reads whole. A directory whose `run.json` is not
-//! there yet (being written) is passed over.
+//! there yet (being written, or its writer stopped) is named and passed over.
+//!
+//! **A later lt's runs are left alone.** A `run.json` of a later form than [`FORM`], or a run
+//! with an event this lt does not know (a later lt's `started`, say), is listed and shown, and
+//! never planned, cancelled or stamped by this one: it cannot know what the later form means.
 //!
 //! **Its number is taken without a lock:** the next after the highest there, by making its
 //! directory, which the system makes for one caller alone; the one refused tries the next.
@@ -104,20 +108,51 @@ pub struct Event {
 }
 
 /// Where a held run stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     /// Waiting for its window.
     Held,
     /// Taken out before it ran.
     Cancelled,
+    /// Its last event is one this lt does not know (a later lt's): left alone.
+    Unknown(String),
+    /// Written by a later lt, in this form: left alone.
+    Later(u32),
 }
 
 impl State {
-    pub fn word(self) -> &'static str {
+    /// As a person reads it.
+    pub fn word(&self) -> String {
         match self {
-            State::Held => "held",
-            State::Cancelled => "cancelled",
+            State::Held => "held".into(),
+            State::Cancelled => "cancelled".into(),
+            State::Unknown(e) => e.clone(),
+            State::Later(form) => format!("held by a later lt (form {form})"),
+        }
+    }
+
+    /// Whether this lt leaves it alone: a later lt's, which it cannot read whole.
+    pub fn left_alone(&self) -> bool {
+        matches!(self, State::Unknown(_) | State::Later(_))
+    }
+
+    /// Why this lt leaves it alone, after its tag: `#2: started (...): this lt leaves it alone`.
+    pub fn alone_words(&self) -> String {
+        match self {
+            State::Unknown(e) => {
+                format!("{e} (an event this lt does not know): this lt leaves it alone")
+            }
+            other => format!("{}: this lt leaves it alone", other.word()),
+        }
+    }
+}
+
+/// In JSON, its word: `held`, `cancelled`, `later`, or an unknown event's own.
+impl Serialize for State {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            State::Later(_) => s.serialize_str("later"),
+            other => s.serialize_str(&other.word()),
         }
     }
 }
@@ -139,14 +174,16 @@ impl Entry {
     }
 }
 
-/// The state's events folded: the last that changes it wins. An event this lt does not know
-/// (a later one's) changes nothing.
+/// The state's events folded: the last wins. An event this lt does not know (a later one's)
+/// makes it [`State::Unknown`], so this lt leaves the run alone.
 pub fn state_of(events: &[Event]) -> State {
     let mut s = State::Held;
     for e in events {
-        if e.event == "cancelled" {
-            s = State::Cancelled;
-        }
+        s = match e.event.as_str() {
+            "held" => State::Held,
+            "cancelled" => State::Cancelled,
+            other => State::Unknown(other.to_string()),
+        };
     }
     s
 }
@@ -218,14 +255,77 @@ fn numbers(held: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// One held run, read.
+/// The file beside the runs that says under which configuration they are held.
+const UNDER: &str = "config.json";
+
+/// `held/config.json`: the value of `LINEAR_TIME_CONFIG` the checkout's held runs were held
+/// under (None: unset). Whatever starts them reads the checkout's windows through it, never
+/// through a run's own `config`.
+#[derive(Serialize, Deserialize)]
+struct Under {
+    form: u32,
+    config: Option<String>,
+}
+
+/// The configuration this checkout's held runs were held under, where it is recorded: Some(None)
+/// for `LINEAR_TIME_CONFIG` unset.
+pub fn held_under(state_dir: &Path) -> Option<Option<String>> {
+    let text = std::fs::read_to_string(dir_in(state_dir).join(UNDER)).ok()?;
+    serde_json::from_str::<Under>(&text).ok().map(|u| u.config)
+}
+
+/// A hold under `config` (`LINEAR_TIME_CONFIG`'s value, None: unset) checked against the one
+/// the checkout's runs still held were held under, and refused where it is another; recorded
+/// where none is still held, so one held after the rest have gone sets it anew.
+pub fn hold_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
+    let says = |c: Option<&str>| {
+        c.map_or_else(
+            || "LINEAR_TIME_CONFIG unset".to_string(),
+            |v| format!("LINEAR_TIME_CONFIG={v}"),
+        )
+    };
+    if still_held(state_dir) > 0
+        && let Some(was) = held_under(state_dir)
+    {
+        if was.as_deref() != config {
+            return Err(Error(format!(
+                "this checkout's runs still held were held under {}, and this is under {}: hold it under the same (the windows of one configuration start them), or cancel those first",
+                says(was.as_deref()),
+                says(config)
+            )));
+        }
+        return Ok(());
+    }
+    let held = dir_in(state_dir);
+    fsutil::make_dir(&held)?;
+    let text = serde_json::to_vec(&Under {
+        form: FORM,
+        config: config.map(String::from),
+    })
+    .map_err(|e| Error(e.to_string()))?;
+    fsutil::write_by_rename_mode(&held.join(UNDER), &text, 0o600)
+}
+
+/// One held run, read. One of a later form is read as far as this lt can (what it shows), and
+/// is [`State::Later`] whatever its events say.
 pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
     let dir = run_dir(&dir_in(state_dir), id)?;
     let Ok(text) = std::fs::read_to_string(dir.join("run.json")) else {
         return Ok(None);
     };
-    let run: Held = serde_json::from_str(&text)
-        .map_err(|e| Error(format!("{}: {e}", dir.join("run.json").display())))?;
+    let at = || dir.join("run.json").display().to_string();
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| Error(format!("{}: {e}", at())))?;
+    let form = value
+        .get("form")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|f| u32::try_from(f).ok())
+        .ok_or_else(|| Error(format!("{}: no form this lt can read", at())))?;
+    let run: Held = if form > FORM {
+        later(&value, id, form)
+    } else {
+        serde_json::from_value(value).map_err(|e| Error(format!("{}: {e}", at())))?
+    };
     if run.id != id {
         return Err(Error(format!(
             "{}: it says it is #{}, in the directory of #{id}: passed over",
@@ -239,23 +339,84 @@ pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     Ok(Some(Entry {
-        state: state_of(&events),
+        state: if form > FORM {
+            State::Later(form)
+        } else {
+            state_of(&events)
+        },
         run,
         events,
     }))
 }
 
+/// A later form's run as far as this lt reads it: the words it knows, where they are as it
+/// knows them, else blank. Never run, planned or written by this lt; only shown.
+fn later(v: &serde_json::Value, id: u64, form: u32) -> Held {
+    let text = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_str)
+            .map(String::from)
+    };
+    Held {
+        form,
+        id: v
+            .get("id")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(id),
+        kind: text("kind").unwrap_or_default(),
+        argv: v
+            .get("argv")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        dir: text("dir").unwrap_or_default(),
+        window: text("window").unwrap_or_default(),
+        for_: text("for").unwrap_or_default(),
+        asker: text("asker"),
+        group: text("group"),
+        added: v
+            .get("added")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0),
+        host: text("host").unwrap_or_default(),
+        path: None,
+        config: None,
+        env: BTreeMap::new(),
+    }
+}
+
 /// Every held run there is, by number; one that cannot be read is said and passed over.
 pub fn list(state_dir: &Path) -> Result<Vec<Entry>> {
+    Ok(list_all(state_dir).0)
+}
+
+/// Every held run there is, by number, and the numbers of those half written (a directory
+/// with no `run.json`: being written, or its writer stopped). One that cannot be read is said
+/// and passed over.
+pub fn list_all(state_dir: &Path) -> (Vec<Entry>, Vec<u64>) {
     let mut ids = numbers(&dir_in(state_dir));
     ids.sort_unstable();
-    let mut out = vec![];
+    let (mut out, mut half) = (vec![], vec![]);
     for id in ids {
         match read(state_dir, id) {
             Ok(Some(e)) => out.push(e),
-            Ok(None) => {}
+            Ok(None) => half.push(id),
             Err(e) => eprintln!("lt: {e}"),
         }
     }
-    Ok(out)
+    (out, half)
+}
+
+/// How many runs in a checkout's state are still to start: held, or a later lt's not ended
+/// as far as this lt can tell (what `lt state remove` and `adopt` count).
+pub fn still_held(state_dir: &Path) -> usize {
+    list_all(state_dir)
+        .0
+        .iter()
+        .filter(|e| e.state != State::Cancelled)
+        .count()
 }

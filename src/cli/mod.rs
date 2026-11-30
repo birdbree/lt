@@ -326,9 +326,23 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             );
         }
         Cmd::Queue { cmd, queue, json } => {
+            let cmd = cmd.unwrap_or(QueueCmd::Status);
+            if queue.is_some()
+                && matches!(
+                    cmd,
+                    QueueCmd::Hold { .. }
+                        | QueueCmd::Held { .. }
+                        | QueueCmd::Show { .. }
+                        | QueueCmd::Cancel { .. }
+                )
+            {
+                crate::bail!(
+                    "--queue NAME is no word of hold, held, show or cancel: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                );
+            }
             let c = config::load(false)?;
             let clock = c.clock()?;
-            match cmd.unwrap_or(QueueCmd::Status) {
+            match cmd {
                 QueueCmd::Status => {
                     crate::queue::cmd_status(&c.queue, &clock, json, queue.as_deref())?;
                 }

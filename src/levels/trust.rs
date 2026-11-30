@@ -164,6 +164,8 @@ fn a_tier_raised(v: &Value) -> bool {
 }
 
 const MOVES_RUNS: &str = "moves runs into or out of a farther level's class";
+const MOVES_WINDOW: &str =
+    "changes when a farther level's window starts held runs, or how many at once";
 
 /// A configuration file's keys (`linear-time.toml`).
 pub const CONFIG: &[Rule] = &[
@@ -392,16 +394,19 @@ pub const CONFIG: &[Rule] = &[
         "how often a waiter looks: it waits as long whatever it is",
     ),
     rule("{queue}.say", Never, "what a waiter says"),
-    rule(
-        "queue.windows",
-        Never,
-        "when runs held for later may start: it only ever makes them wait",
-    ),
+    // A new window only makes runs wait: it applies at once. One a farther level set is moved
+    // by no file not yet allowed (sooner, longer, more at once).
+    rule("queue.windows.*.from", Changed, MOVES_WINDOW).within("queue.windows.*"),
+    rule("queue.windows.*.until", Changed, MOVES_WINDOW).within("queue.windows.*"),
+    rule("queue.windows.*.end_by", Changed, MOVES_WINDOW).within("queue.windows.*"),
+    rule("queue.windows.*.days", Changed, MOVES_WINDOW).within("queue.windows.*"),
+    rule("queue.windows.*.at_once", Changed, MOVES_WINDOW).within("queue.windows.*"),
     rule(
         "queue.held.enabled",
-        Never,
-        "whether runs may be held for later: it runs nothing by itself",
-    ),
+        Is(Lit::Bool(true)),
+        "turns held runs back on where a farther level turned them off",
+    )
+    .default(|| Lit::Bool(true)),
     rule(
         "queue.held.env",
         Always,

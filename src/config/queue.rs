@@ -107,17 +107,27 @@ pub(super) fn queues_of(
     })
 }
 
-/// `[queue.held] env`: variables' names, never PATH or lt's own, which lt keeps itself.
-fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
+/// The most runs a window starts at once.
+pub const MAX_AT_ONCE: u32 = 64;
+
+/// `[queue.held] env`: variables' names, never PATH or lt's own. Checked in each level's file
+/// as it is read (`check_level`), whether it is allowed or not: a name's shape is no matter of
+/// trust.
+pub(super) fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
     for n in names {
         let ok = n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !ok {
             bail!("{at}: [queue.held] env: {n:?} is no variable's name (letters, digits and _)");
         }
-        if n == "PATH" || n.starts_with("LINEAR_TIME_") {
+        if n == "PATH" {
             bail!(
-                "{at}: [queue.held] env: {n} is kept by lt itself (PATH as it was, the shims first; the group; the configuration): leave it out"
+                "{at}: [queue.held] env: PATH is kept by lt itself (as it was when held, the shims first): leave it out"
+            );
+        }
+        if n.starts_with("LINEAR_TIME_") {
+            bail!(
+                "{at}: [queue.held] env: {n}: lt's own variables are not named here: a held run keeps LINEAR_TIME_CONFIG and LINEAR_TIME_GROUP as they were, and no other of them (it is timed on the machine and in the zone of whatever starts it)"
             );
         }
     }
@@ -170,6 +180,9 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
     let at_once = w.at_once.unwrap_or(1);
     if at_once == 0 {
         bail!("{t} at_once = 0: at least 1");
+    }
+    if at_once > MAX_AT_ONCE {
+        bail!("{t} at_once = {at_once}: at most {MAX_AT_ONCE}");
     }
     Ok(Window {
         name: name.to_string(),
