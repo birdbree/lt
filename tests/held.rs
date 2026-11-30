@@ -303,14 +303,24 @@ mod held {
         let p = project(&format!(
             "{NIGHT}[queue.held]\nenv = [\"LT_HELD_SET\", \"LT_HELD_UNSET\"]\n"
         ));
-        let mut c = p.command(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
-        c.env("LT_HELD_SET", "kept value")
-            .env_remove("LT_HELD_UNSET");
-        let o = c.output().unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let dir = p.state_dir().join("held").join("1");
-        let run: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).unwrap()).unwrap();
+        let hold = || {
+            let mut c = p.command(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+            c.env("LT_HELD_SET", "kept value")
+                .env_remove("LT_HELD_UNSET");
+            let o = c.output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        let read = |n: &str| -> serde_json::Value {
+            let f = p.state_dir().join("held").join(n).join("run.json");
+            serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap()
+        };
+        // A project's file names variables to write to disk only once it is allowed.
+        hold();
+        assert_eq!(read("1")["env"], serde_json::json!({}), "{}", read("1"));
+        p.ok(&["allow", "--yes"]);
+        hold();
+        let dir = p.state_dir().join("held").join("2");
+        let run = read("2");
         assert_eq!(run["form"], 1, "{run}");
         assert_eq!(run["env"]["LT_HELD_SET"], "kept value", "{run}");
         assert!(
@@ -321,7 +331,7 @@ mod held {
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join("run.json")), 0o600);
-        let show = p.ok(&["queue", "show", "1"]);
+        let show = p.ok(&["queue", "show", "2"]);
         assert!(
         show.contains("environment kept: PATH (as held, the shims first), LT_HELD_SET, LT_HELD_UNSET (unset)"),
         "{show}"
