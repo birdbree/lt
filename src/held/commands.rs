@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The held runs' commands: `lt queue hold`, `held`, `show` and `cancel`, and what a stamp's
+//! `{{queue start #N}}` and `{{queue end #N}}` ask of them.
+
+use super::plan::{Plan, lines, plan};
+use super::{Entry, Held, State};
+use crate::bail;
+use crate::clock::Clock;
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::queue::window::Window;
+use crate::timer::Timer;
+
+/// The window a run is held for: the one named, else the one there is.
+pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
+    if c.queue.held_off {
+        bail!("runs are not held here: [queue.held] enabled = false");
+    }
+    let ws = &c.queue.windows;
+    match asked {
+        Some(n) => ws.get(n).ok_or_else(|| {
+            let near = crate::fsutil::nearest(n, ws.keys().map(String::as_str))
+                .map(|m| format!(" (did you mean {m:?}?)"))
+                .unwrap_or_default();
+            Error(format!(
+                "no window {n:?}{near}: the windows are {}",
+                if ws.is_empty() {
+                    "none: set one as [queue.windows.NAME] with from and until".to_string()
+                } else {
+                    ws.keys().cloned().collect::<Vec<_>>().join(", ")
+                }
+            ))
+        }),
+        None => match ws.len() {
+            1 => Ok(ws.values().next().expect("one")),
+            0 => bail!(
+                "no window to hold a run for: set one as [queue.windows.NAME] with from and until"
+            ),
+            _ => bail!(
+                "name the window (--window): there are {}",
+                ws.keys().cloned().collect::<Vec<_>>().join(", ")
+            ),
+        },
+    }
+}
+
+/// The plan of one window, from the record's estimates.
+fn plan_of(c: &Config, w: &Window, clock: &Clock, held: &[Entry]) -> Result<Plan> {
+    let now = clock.epoch();
+    let Some(opening) = w.opening(clock, now) else {
+        bail!("the window {} opens on no day", w.name);
+    };
+    let mut t = Timer::new(c.clone())?;
+    Ok(plan(w, opening, now, held, clock, |k| {
+        t.estimate_best(Some(k), None, None, false)
+    }))
+}
+
+/// What `lt queue hold` is given.
+pub struct Hold<'a> {
+    pub window: Option<&'a str>,
+    pub for_: &'a str,
+    pub asker: Option<&'a str>,
+    pub kind: &'a str,
+    pub argv: &'a [String],
+}
+
+/// `lt queue hold`: the run held, its number said, and the window's plan.
+pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
+    crate::timer::kind_ok(h.kind)?;
+    if h.argv.is_empty() {
+        bail!("give the command to hold after --");
+    }
+    if h.for_.trim().is_empty() {
+        bail!("--for says what the run is for, for whoever reads it later: it is needed");
+    }
+    let w = window(c, h.window)?;
+    let clock = c.clock()?;
+    let cwd = std::env::current_dir().map_err(|e| Error(format!("the working directory: {e}")))?;
+    let root = crate::state::real_root(&c.root);
+    let here = crate::state::real_root(&cwd);
+    let Ok(rel) = here.strip_prefix(&root) else {
+        bail!(
+            "{} is outside the project ({}): a held run runs inside it",
+            cwd.display(),
+            c.root.display()
+        );
+    };
+    let dir = if rel.as_os_str().is_empty() {
+        ".".to_string()
+    } else {
+        rel.display().to_string()
+    };
+    let state = crate::state::ensure(&c.root)?;
+    let run = super::add(
+        &state,
+        Held {
+            id: 0,
+            kind: h.kind.to_string(),
+            argv: h.argv.to_vec(),
+            dir,
+            window: w.name.clone(),
+            for_: h.for_.to_string(),
+            asker: h.asker.map(String::from),
+            group: crate::queue::group_of(&c.queue, None),
+            added: clock.epoch(),
+            host: crate::fsutil::hostname(),
+        },
+        h.asker,
+    )?;
+    let all = super::list(&state)?;
+    let p = plan_of(c, w, &clock, &all)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"id": run.id, "window": w.name, "plan": p})
+        );
+        return Ok(());
+    }
+    let row = p.rows.iter().find(|r| r.id == run.id);
+    println!(
+        "held #{} for the window {} ({}, {})",
+        run.id,
+        w.name,
+        run.kind,
+        row.map_or_else(|| "no estimate".into(), super::plan::estimate_words)
+    );
+    for l in lines(&p, &clock) {
+        println!("{l}");
+    }
+    Ok(())
+}
+
+/// `lt queue held`: each window's plan (or the one named).
+pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
+    if c.queue.held_off {
+        bail!("runs are not held here: [queue.held] enabled = false");
+    }
+    let clock = c.clock()?;
+    let ws: Vec<&Window> = match only {
+        Some(_) => vec![window(c, only)?],
+        None => c.queue.windows.values().collect(),
+    };
+    if ws.is_empty() {
+        println!("no window is set ([queue.windows.NAME]), so nothing is held");
+        return Ok(());
+    }
+    let all = super::list(&c.state_dir)?;
+    let mut plans = vec![];
+    for w in ws {
+        plans.push(plan_of(c, w, &clock, &all)?);
+    }
+    // Held for a window no longer set: said, so it is not lost from sight.
+    let orphans: Vec<String> = all
+        .iter()
+        .filter(|e| e.state == State::Held && !c.queue.windows.contains_key(&e.run.window))
+        .map(|e| format!("{} (for {:?})", e.tag(), e.run.window))
+        .collect();
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"plans": plans, "for_no_window": orphans})
+        );
+        return Ok(());
+    }
+    for p in &plans {
+        for l in lines(p, &clock) {
+            println!("{l}");
+        }
+    }
+    if !orphans.is_empty() {
+        println!(
+            "held for a window that is no longer set: {}: cancel them, or set the window again",
+            orphans.join(", ")
+        );
+    }
+    Ok(())
+}
+
+fn entry(c: &Config, id: &str) -> Result<Entry> {
+    let n = super::id_of(id)?;
+    super::read(&c.state_dir, n)?.ok_or_else(|| {
+        Error(format!(
+            "no held run #{n} here (`lt queue held` lists them)"
+        ))
+    })
+}
+
+/// `lt queue show N`: one held run whole.
+pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
+    let e = entry(c, id)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&e).map_err(|x| Error(x.to_string()))?
+        );
+        return Ok(());
+    }
+    let clock = c.clock()?;
+    let r = &e.run;
+    println!("{} {}: {}", e.tag(), r.kind, e.state.word());
+    println!("  for: {}", r.for_);
+    if let Some(a) = &r.asker {
+        println!("  asked by: {a}");
+    }
+    println!("  window: {}", r.window);
+    println!("  runs: {}", shown_argv(&r.argv));
+    println!("  in: {}", r.dir);
+    if let Some(g) = &r.group {
+        println!("  group: {g}");
+    }
+    for ev in &e.events {
+        let by = ev
+            .by
+            .as_ref()
+            .map(|b| format!(" by {b}"))
+            .unwrap_or_default();
+        println!("  {} {}{by}", clock.show(ev.t, None), ev.event);
+    }
+    Ok(())
+}
+
+/// A command's words as a shell would read them back.
+fn shown_argv(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            if !a.is_empty()
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c))
+            {
+                a.clone()
+            } else {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `lt queue cancel N`: a held run taken out before it runs.
+pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
+    let e = entry(c, id)?;
+    if e.state != State::Held {
+        bail!(
+            "{} is {}, not held: nothing to cancel",
+            e.tag(),
+            e.state.word()
+        );
+    }
+    let clock = c.clock()?;
+    let state = crate::state::ensure(&c.root)?;
+    super::event(&state, e.run.id, "cancelled", clock.epoch(), by)?;
+    println!("{} cancelled: it will not run", e.tag());
+    Ok(())
+}
+
+/// When a held run (`#N`) would start, or end, if its window opens on time: for a stamp.
+pub fn moment(c: &Config, id: &str, end: bool) -> Result<f64> {
+    let e = entry(c, id)?;
+    if e.state != State::Held {
+        bail!("{} is {}: it will not start", e.tag(), e.state.word());
+    }
+    let w = c.queue.windows.get(&e.run.window).ok_or_else(|| {
+        Error(format!(
+            "{} is held for the window {:?}, which is no longer set",
+            e.tag(),
+            e.run.window
+        ))
+    })?;
+    let clock = c.clock()?;
+    let all = super::list(&c.state_dir)?;
+    let p = plan_of(c, w, &clock, &all)?;
+    let r = p
+        .rows
+        .iter()
+        .find(|r| r.id == e.run.id)
+        .ok_or_else(|| Error(format!("{} is not in its window's plan", e.tag())))?;
+    // A run before it with no estimate makes its start a floor: not a time to write.
+    if let Some(b) = p
+        .rows
+        .iter()
+        .take_while(|x| x.id != r.id)
+        .find(|x| x.minutes.is_none())
+    {
+        bail!(
+            "#{} before {} in its window has no estimate (no run of {:?}), so when {} would start cannot be said",
+            b.id,
+            e.tag(),
+            b.kind,
+            e.tag()
+        );
+    }
+    if end && r.minutes.is_none() {
+        bail!(
+            "{} has no estimate (no run of {:?} or of a call like it), so when it would end cannot be said",
+            e.tag(),
+            r.kind
+        );
+    }
+    Ok(if end { r.end } else { r.start })
+}
