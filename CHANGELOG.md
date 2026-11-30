@@ -8,6 +8,28 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
+### Added
+
+- **Runs held for later** (the `held` feature, on by default): `[queue.windows.NAME]` sets the
+  hours in which held runs start (`from`, `until`, `end_by`, `days`, `at_once`); `lt queue hold
+  --for TEXT [--window W] [--asker NAME] KIND -- CMD` holds a run and prints its number and the
+  window's plan; `lt queue held` prints each window's plan (each run's estimate, when it would
+  start and end, and warnings where the window will not fit them, where a run has no estimate,
+  and where an estimate is borrowed from runs of another kind); `lt queue show N` and
+  `lt queue cancel N`; `{{queue start #N}}` and `{{queue end #N}}` in the stamps;
+  `[queue.held] enabled = false` turns it off. Held runs are kept in your state for the
+  checkout (`held/N/`).
+- **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
+  configuration strictly, so at every command it stops, naming the file and the line, with:
+
+  ```text
+  unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
+  ```
+
+  (or ``unknown field `held` `` with the same list). Its cause is a `[queue.windows.NAME]` or
+  `[queue.held]` table that 1.0 does not know. Upgrade, or put the windows in your own file
+  (`~/.config/linear-time/config.toml`) until everyone who reads the project's file has 1.1.
+
 ## [1.0.0] - 2026-11-30
 
 The first release.
