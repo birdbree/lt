@@ -47,6 +47,14 @@ fn a_window_it_cannot_open_is_refused_by_name() {
             "from = \"00:05\"\nuntil = \"08:30\"\nat_once = 0\n",
             "at least 1",
         ),
+        (
+            "from = \"+1:30\"\nuntil = \"08:30\"\n",
+            "a time of day, two digits each",
+        ),
+        (
+            "from = \"00:05\"\nuntil = \"08:30\"\nat_once = 65\n",
+            "at most 64",
+        ),
     ] {
         let p = Project::new(Some(&format!("[queue.windows.night]\n{text}")));
         let e = p.fails(&["now"]);
@@ -83,8 +91,10 @@ mod held {
             "make",
             "ci",
         ]);
+        // Said before the plan is made, so a failure after it leaves no doubt that it is held.
+        assert!(o.starts_with("held #1 for the window night: ci\n"), "{o}");
         assert!(
-            o.starts_with("held #1 for the window night (ci, about 30 min"),
+            o.contains("#1 ci for \"main's full ci\", asked by ana: about 30 min ("),
             "{o}"
         );
         assert!(o.contains("opens 2031-03-05 00:05, starts nothing after 2031-03-05 08:30, should be done by 2031-03-05 09:00"), "{o}");
@@ -162,14 +172,18 @@ mod held {
             "{o}"
         );
         assert!(o.contains("warning: its runs would end about 2031-03-05 02:05, after end_by (2031-03-05 01:30)"), "{o}");
-        let three = o.lines().find(|l| l.contains("#3 never-run")).unwrap();
-        // No run of its own: never shown as if it were its own.
+        // No run of its own: no estimate (a kind's family is itself alone: the record's other
+        // kinds lend it nothing), never shown as if it had one, and the times after it a floor.
         assert!(
-            three.contains("no estimate") || three.contains("not this kind's own"),
-            "{three}"
+            o.contains("#3 never-run for \"c\": no estimate; 2031-03-05 02:05 to 2031-03-05 02:05"),
+            "{o}"
         );
+        assert!(!o.contains("wider family"), "{o}");
+        let p = Project::new(Some(NIGHT));
+        p.ok(&["queue", "hold", "--for", "a", "never-run", "--", "true"]);
+        let o = p.ok(&["queue", "held"]);
         assert!(
-            o.contains("#3 has no estimate") || o.contains("#3 has only a borrowed estimate"),
+            o.contains("warning: #1 has no estimate (no run of its kind or of a call like it): the times are a floor"),
             "{o}"
         );
     }
@@ -347,14 +361,26 @@ mod held {
             "LINEAR_TIME_DEPTH",
             "LINEAR_TIME_CONFIG",
         ] {
+            // A name's shape is no matter of trust: refused wherever the file is read, allowed
+            // or not, so `lt allow` never accepts a file every later command refuses.
             let p = Project::new(Some(&format!("[queue.held]\nenv = [\"{name}\"]\n")));
-            // A project's `env` waits for `lt allow`; once allowed, it is read, and refused.
-            p.ok(&["allow", "--yes"]);
             let e = p.fails(&["now"]);
-            assert!(e.contains(&format!("{name} is kept by lt itself")), "{e}");
+            if name == "PATH" {
+                assert!(e.contains("PATH is kept by lt itself"), "{e}");
+            } else {
+                // S4: what is so of lt's own variables, said.
+                assert!(
+                    e.contains(&format!("{name}: lt's own variables are not named here")),
+                    "{e}"
+                );
+                assert!(
+                    e.contains("keeps LINEAR_TIME_CONFIG and LINEAR_TIME_GROUP as they were"),
+                    "{e}"
+                );
+            }
+            assert!(p.fails(&["allow", "--yes"]).contains("[queue.held] env"));
         }
         let p = Project::new(Some("[queue.held]\nenv = [\"A-B\"]\n"));
-        p.ok(&["allow", "--yes"]);
         assert!(p.fails(&["now"]).contains("is no variable's name"));
         // lt's own are `LINEAR_TIME_*`: a name that only begins alike is the user's.
         Project::new(Some("[queue.held]\nenv = [\"LINEAR_TIMES\"]\n")).ok(&["now"]);
@@ -433,6 +459,270 @@ mod held {
             p.fails(&["now"])
                 .contains("windows and held runs are [queue]'s")
         );
+    }
+
+    /// A held-back `env` is said on `hold`, each time: nothing it names was kept.
+    #[test]
+    fn hold_says_when_env_waits_for_allow() {
+        let p = project(&format!("{NIGHT}[queue.held]\nenv = [\"LT_X\"]\n"));
+        let o = p.run(&["queue", "hold", "--for", "a", "ci", "--", "true"], None);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(
+            o.stderr.contains("[queue.held] env")
+                && o.stderr.contains("waits for `lt allow`")
+                && o.stderr.contains("nothing it names was kept with #1"),
+            "{}",
+            o.stderr
+        );
+        p.ok(&["allow", "--yes"]);
+        let o = p.run(&["queue", "hold", "--for", "a", "ci", "--", "true"], None);
+        assert!(!o.stderr.contains("lt allow"), "{}", o.stderr);
+    }
+
+    /// The form guards this lt's own readers: a run of a later form, and one with an event this
+    /// lt does not know, are listed and shown, and never planned, cancelled or stamped.
+    #[test]
+    fn a_later_form_or_an_unknown_event_is_left_alone() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        p.ok(&["queue", "hold", "--for", "b", "ci", "--", "true"]);
+        let held = p.state_dir().join("held");
+        // #2 started by a later lt.
+        let ev = held.join("2/events.jsonl");
+        let mut text = std::fs::read_to_string(&ev).unwrap();
+        text.push_str("{\"event\":\"started\",\"t\":1930384900.0}\n");
+        std::fs::write(&ev, text).unwrap();
+        // #3 held by a later lt, in a form with a field this one does not know.
+        std::fs::create_dir(held.join("3")).unwrap();
+        let mut run: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(held.join("1/run.json")).unwrap())
+                .unwrap();
+        run["form"] = 2.into();
+        run["id"] = 3.into();
+        run["later"] = "a field of form 2".into();
+        std::fs::write(held.join("3/run.json"), run.to_string()).unwrap();
+        std::fs::write(
+            held.join("3/events.jsonl"),
+            "{\"event\":\"held\",\"t\":1930384800.0}\n",
+        )
+        .unwrap();
+        let o = p.ok(&["queue", "held"]);
+        assert!(o.contains("#1 ci for \"a\""), "{o}");
+        assert!(!o.contains("#2 ci for") && !o.contains("#3 ci for"), "{o}");
+        assert!(
+            o.contains("#2: started (an event this lt does not know): this lt leaves it alone"),
+            "{o}"
+        );
+        assert!(
+            o.contains("#3: held by a later lt (form 2): this lt leaves it alone"),
+            "{o}"
+        );
+        assert!(p.ok(&["queue", "show", "2"]).contains("#2 ci: started"));
+        assert!(
+            p.ok(&["queue", "show", "3"])
+                .contains("#3 ci: held by a later lt (form 2)")
+        );
+        assert!(
+            p.fails(&["queue", "cancel", "2"])
+                .contains("#2 is started, not held")
+        );
+        assert!(
+            p.fails(&["queue", "cancel", "3"])
+                .contains("held by a later lt (form 2)")
+        );
+        for n in ["2", "3"] {
+            let o = p.run(&["stamp", "-"], Some(&format!("{{{{queue start #{n}}}}}")));
+            assert_ne!(o.code, 0, "#{n}: {}", o.stdout);
+            assert!(o.stderr.contains("this lt leaves it alone"), "{}", o.stderr);
+        }
+        // Nothing appended to either.
+        assert!(
+            !std::fs::read_to_string(held.join("3/events.jsonl"))
+                .unwrap()
+                .contains("cancelled")
+        );
+    }
+
+    /// A run half written (its directory, no run.json) is named and passed over.
+    #[test]
+    fn a_half_written_run_is_named() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        std::fs::create_dir(p.state_dir().join("held/2")).unwrap();
+        let o = p.ok(&["queue", "held"]);
+        assert!(
+            o.contains("#2: half written (no run.json), passed over"),
+            "{o}"
+        );
+    }
+
+    /// The user's off switch is not undone by a project's file not yet allowed, nor a window the
+    /// user set moved by one; a new window applies at once.
+    #[test]
+    fn a_projects_file_turns_nothing_back_on_and_moves_no_window_until_allowed() {
+        let p = project(
+            "[time]\nzone = \"UTC\"\n[queue.held]\nenabled = true\n[queue.windows.night]\nfrom = \"22:00\"\nuntil = \"23:00\"\n[queue.windows.noon]\nfrom = \"12:00\"\nuntil = \"13:00\"\n",
+        );
+        p.write(
+            ".user-config/linear-time/config.toml",
+            "[queue.held]\nenabled = false\n",
+        );
+        assert!(
+            p.fails(&["queue", "hold", "--for", "a", "ci", "--", "true"])
+                .contains("[queue.held] enabled = false")
+        );
+        p.write(
+            ".user-config/linear-time/config.toml",
+            "[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\n",
+        );
+        let o = p.ok(&["queue", "held", "--window", "night"]);
+        assert!(o.contains("opens 2031-03-05 00:05"), "{o}");
+        // A new window applies at once (today's, shown by its time alone).
+        let o = p.ok(&["queue", "held", "--window", "noon"]);
+        assert!(o.contains("the window noon: opens 12:00"), "{o}");
+        p.ok(&["allow", "--yes"]);
+        let o = p.ok(&["queue", "held", "--window", "night"]);
+        assert!(o.contains("the window night: opens 22:00"), "{o}");
+    }
+
+    /// Runs held for a window no longer set are said whether or not any window is left.
+    #[test]
+    fn runs_held_for_a_window_removed_are_still_said() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        p.write("linear-time.toml", "root = true\n[time]\nzone = \"UTC\"\n");
+        let o = p.ok(&["queue", "held"]);
+        assert!(
+            o.contains("held for a window that is no longer set: #1 (for \"night\")"),
+            "{o}"
+        );
+    }
+
+    /// A stamp for a run the plan leaves for the next opening fails, naming why.
+    #[test]
+    fn a_stamp_for_a_run_past_until_fails() {
+        let p = project(
+            "[time]\nzone = \"UTC\"\n[queue.windows.short]\nfrom = \"00:05\"\nuntil = \"01:00\"\n",
+        );
+        p.ok(&["queue", "hold", "--for", "a", "bench", "--", "true"]);
+        p.ok(&["queue", "hold", "--for", "b", "bench", "--", "true"]);
+        for which in ["start", "end"] {
+            let o = p.run(&["stamp", "-"], Some(&format!("{{{{queue {which} #2}}}}")));
+            assert_ne!(o.code, 0, "{}", o.stdout);
+            assert!(
+                o.stderr.contains("#2 would start after until")
+                    && o.stderr.contains("left for the next opening"),
+                "{}",
+                o.stderr
+            );
+        }
+    }
+
+    /// With held runs turned off, `show` and `cancel` still clear what is held; a stamp refuses.
+    #[test]
+    fn turned_off_show_and_cancel_still_work_and_a_stamp_refuses() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        p.write(
+            "linear-time.toml",
+            &format!("root = true\n{NIGHT}[queue.held]\nenabled = false\n"),
+        );
+        assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+        let o = p.run(&["stamp", "-"], Some("{{queue start #1}}"));
+        assert_ne!(o.code, 0, "{}", o.stdout);
+        assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
+        p.ok(&["queue", "cancel", "1"]);
+    }
+
+    /// Two windows that overlap, each holding runs, are warned of: each is planned alone.
+    #[test]
+    fn overlapping_windows_that_both_hold_runs_are_warned_of() {
+        let p = project(&format!(
+            "{NIGHT}[queue.windows.early]\nfrom = \"00:00\"\nuntil = \"06:00\"\n"
+        ));
+        let o = p.ok(&["queue", "held"]);
+        assert!(!o.contains("overlap"), "{o}");
+        p.ok(&[
+            "queue", "hold", "--window", "night", "--for", "a", "ci", "--", "true",
+        ]);
+        p.ok(&[
+            "queue", "hold", "--window", "early", "--for", "b", "ci", "--", "true",
+        ]);
+        let o = p.ok(&["queue", "held"]);
+        assert!(
+            o.contains("warning: the windows early and night overlap and both hold runs"),
+            "{o}"
+        );
+    }
+
+    /// A window whose `from` falls in the spring change's gap never opens after its `until`.
+    #[test]
+    fn a_window_in_the_spring_gap_opens_by_its_until() {
+        let p = project(
+            "[time]\nzone = \"America/Chicago\"\n[queue.windows.gap]\nfrom = \"02:30\"\nuntil = \"03:00\"\ndays = [\"sun\"]\n",
+        );
+        let o = p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        assert!(
+            o.contains("opens 2031-03-09 03:00, starts nothing after 2031-03-09 03:00"),
+            "{o}"
+        );
+    }
+
+    /// `--queue NAME` is no word of the held runs' commands: refused, not ignored.
+    #[test]
+    fn the_held_commands_refuse_a_named_queue() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        for args in [
+            &[
+                "queue", "--queue", "x", "hold", "--for", "a", "ci", "--", "true",
+            ][..],
+            &["queue", "held", "--queue", "x"],
+            &["queue", "show", "1", "--queue", "x"],
+            &["queue", "cancel", "1", "--queue", "x"],
+        ] {
+            assert!(
+                p.fails(args).contains("held runs are [queue]'s alone"),
+                "{args:?}"
+            );
+        }
+    }
+
+    /// The held runs are counted where a state is removed: never without `--force`.
+    #[test]
+    fn a_state_holding_held_runs_is_removed_only_with_force() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        p.ok(&["queue", "hold", "--for", "b", "ci", "--", "true"]);
+        p.ok(&["queue", "cancel", "2"]);
+        let dir = p.state_dir().display().to_string();
+        let e = p.fails(&["state", "remove", &dir]);
+        assert!(e.contains("1 run(s) held, never started"), "{e}");
+        p.ok(&["state", "remove", "--force", &dir]);
+    }
+
+    /// The checkout's held runs are held under one configuration: a hold under another is
+    /// refused, naming both, while any is still held.
+    #[test]
+    fn held_runs_are_held_under_one_configuration() {
+        let p = project(NIGHT);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        let file = p.path().join("linear-time.toml").display().to_string();
+        let hold = || {
+            let mut c = p.command(&["queue", "hold", "--for", "b", "ci", "--", "true"]);
+            c.env("LINEAR_TIME_CONFIG", &file);
+            c.output().unwrap()
+        };
+        let o = hold();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success());
+        assert!(
+            e.contains("held under LINEAR_TIME_CONFIG unset") && e.contains(&file),
+            "{e}"
+        );
+        p.ok(&["queue", "cancel", "1"]);
+        let o = hold();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
 
     /// Two writers holding at once get a number each, never one between them.

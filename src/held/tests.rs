@@ -182,3 +182,18 @@ fn the_shims_go_first_once_whether_or_not_they_were_on_path() {
         Some("/state/shims")
     );
 }
+
+/// A number another writer has taken (its directory made, nothing in it yet) is never taken
+/// again: the next is used, and the directory in the way is left as it is.
+#[test]
+fn a_number_taken_by_another_is_passed_for_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    std::fs::create_dir_all(state.join("held/2")).unwrap();
+    let run = super::add(state, entry(0, "ci").run, None).unwrap();
+    assert_eq!(run.id, 3);
+    assert!(state.join("held/3/run.json").is_file());
+    assert_eq!(std::fs::read_dir(state.join("held/2")).unwrap().count(), 0);
+    // And a directory made in the way of the very number it would take.
+    assert!(!crate::fsutil::make_dir_new(&state.join("held/2")).unwrap());
+}
