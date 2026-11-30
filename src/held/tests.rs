@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The plan on its own: the lanes, the warnings, and a borrowed estimate never shown as a
+//! kind's own.
+
+use super::plan::{estimate_words, plan};
+use super::{Entry, Event, Held, State};
+use crate::clock::Clock;
+use crate::queue::window::{Opening, Window};
+use crate::timer::Estimate;
+
+fn entry(id: u64, kind: &str) -> Entry {
+    Entry {
+        run: Held {
+            id,
+            kind: kind.into(),
+            argv: vec!["true".into()],
+            dir: ".".into(),
+            window: "night".into(),
+            for_: "x".into(),
+            asker: None,
+            group: None,
+            added: 0.0,
+            host: "h".into(),
+        },
+        state: State::Held,
+        events: vec![Event {
+            event: "held".into(),
+            t: 0.0,
+            by: None,
+        }],
+    }
+}
+
+fn est(minutes: f64, borrowed: Option<&str>) -> Estimate {
+    Estimate {
+        minutes,
+        low: minutes * 0.8,
+        high: minutes * 1.5,
+        runs: 4,
+        basis: "runs of `x`".into(),
+        rung: "tree",
+        explain: None,
+        now: 0.0,
+        ends: 0.0,
+        borrowed: borrowed.map(String::from),
+    }
+}
+
+fn window() -> Window {
+    Window {
+        name: "night".into(),
+        from: 5,
+        until: 510,
+        end_by: Some(540),
+        days: [true; 7],
+        at_once: 1,
+    }
+}
+
+#[test]
+fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now + 3600.0,
+        until: now + 7200.0,
+        end_by: now + 9000.0,
+    };
+    let held = [entry(1, "ci"), entry(2, "long-main"), entry(3, "new")];
+    let p = plan(&window(), o, now, &held, &clock, |k| match k {
+        "ci" => Some(est(30.0, None)),
+        "long-main" => Some(est(58.0, Some("long"))),
+        _ => None,
+    });
+    assert_eq!(p.rows.len(), 3);
+    assert!(estimate_words(&p.rows[0]).ends_with("from 4 runs of `x`)"));
+    assert!(
+        estimate_words(&p.rows[1]).contains("borrowed from `long`: not this kind's own"),
+        "{}",
+        estimate_words(&p.rows[1])
+    );
+    assert_eq!(estimate_words(&p.rows[2]), "no estimate");
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.starts_with("#2 has only a borrowed estimate")),
+        "{:?}",
+        p.warnings
+    );
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.starts_with("#3 has no estimate")),
+        "{:?}",
+        p.warnings
+    );
+    // In turn, from the opening: 30 min, then 58.
+    assert!((p.rows[1].start - (o.open + 1800.0)).abs() < 1e-6);
+    assert!((p.end - (o.open + 88.0 * 60.0)).abs() < 1e-6);
+}
+
+#[test]
+fn a_cancelled_run_or_another_windows_is_not_in_the_plan() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now,
+        until: now + 3600.0,
+        end_by: now + 3600.0,
+    };
+    let mut gone = entry(1, "ci");
+    gone.state = State::Cancelled;
+    let mut other = entry(2, "ci");
+    other.run.window = "noon".into();
+    let p = plan(
+        &window(),
+        o,
+        now,
+        &[gone, other, entry(3, "ci")],
+        &clock,
+        |_| Some(est(10.0, None)),
+    );
+    assert_eq!(p.rows.iter().map(|r| r.id).collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_state_is_the_fold_of_its_events_and_an_unknown_one_changes_nothing() {
+    let ev = |e: &str| Event {
+        event: e.into(),
+        t: 0.0,
+        by: None,
+    };
+    assert_eq!(super::state_of(&[ev("held")]), State::Held);
+    assert_eq!(
+        super::state_of(&[ev("held"), ev("later-kind")]),
+        State::Held
+    );
+    assert_eq!(
+        super::state_of(&[ev("held"), ev("cancelled")]),
+        State::Cancelled
+    );
+}

@@ -16,6 +16,8 @@
 
 pub mod commands;
 pub mod plan;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 
