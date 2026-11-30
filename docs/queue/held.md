@@ -36,6 +36,11 @@ keeps what it needs from the moment it was held: `PATH` (run with this checkout'
 as it was or as unset. Those values are written to disk as they are, readable by you alone:
 name no variable that holds a secret. `lt queue show` lists them by name, never by value.
 
+**Its command is kept as it was given,** words like a token on the command line included, in a
+file readable by you alone: it must be whole to be run. What lt prints of it (`show`, `held`,
+`--json`), and of what it is for and who asked, is redacted as the record of runs is
+(`[timer.log.redact]`).
+
 ## The plan
 
 `lt queue held` prints each window's plan: its held runs in the order they were held, `at_once`

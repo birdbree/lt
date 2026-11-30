@@ -44,16 +44,58 @@ pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
     }
 }
 
-/// The plan of one window, from the record's estimates.
+/// The plan of one window, from the record's estimates; its words redacted as the record's are.
 fn plan_of(c: &Config, w: &Window, clock: &Clock, held: &[Entry]) -> Result<Plan> {
     let now = clock.epoch();
     let Some(opening) = w.opening(clock, now) else {
         bail!("the window {} opens on no day", w.name);
     };
+    let shown: Vec<Entry> = held
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            e.run.for_ = words(c, &e.run.for_);
+            e.run.asker = e.run.asker.as_deref().map(|a| words(c, a));
+            e
+        })
+        .collect();
     let mut t = Timer::new(c.clone())?;
-    Ok(plan(w, opening, now, held, clock, |k| {
+    Ok(plan(w, opening, now, &shown, clock, |k| {
         t.estimate_best(Some(k), None, None, false)
     }))
+}
+
+/// A held run's free text as lt prints it: redacted as the record's notes are (on disk it is
+/// whole).
+fn words(c: &Config, text: &str) -> String {
+    crate::timer::log::redact_words(text, &c.log.redact)
+}
+
+/// One held run as `show --json` prints it: its words redacted as the record's are, and of
+/// what it keeps of the environment the names alone, each `kept` or `unset`, never a value.
+fn shown_json(c: &Config, e: &Entry) -> serde_json::Value {
+    let r = &e.run;
+    let kept = |set: bool| if set { "kept" } else { "unset" };
+    serde_json::json!({
+        "form": r.form,
+        "id": r.id,
+        "kind": r.kind,
+        "argv": crate::timer::log::redact(&r.argv, &c.log.redact),
+        "dir": r.dir,
+        "window": r.window,
+        "for": words(c, &r.for_),
+        "asker": r.asker.as_deref().map(|a| words(c, a)),
+        "group": r.group,
+        "added": r.added,
+        "host": r.host,
+        "path": kept(r.path.is_some()),
+        "config": kept(r.config.is_some()),
+        "env": r.env.iter().map(|(k, v)| (k.clone(), kept(v.is_some()))).collect::<std::collections::BTreeMap<_, _>>(),
+        "state": e.state,
+        "events": e.events.iter().map(|ev| serde_json::json!({
+            "event": ev.event, "t": ev.t, "by": ev.by.as_deref().map(|b| words(c, b)),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 /// What `lt queue hold` is given.
@@ -207,21 +249,21 @@ fn entry(c: &Config, id: &str) -> Result<Entry> {
 pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     let e = entry(c, id)?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string(&e).map_err(|x| Error(x.to_string()))?
-        );
+        println!("{}", shown_json(c, &e));
         return Ok(());
     }
     let clock = c.clock()?;
     let r = &e.run;
     println!("{} {}: {}", e.tag(), r.kind, e.state.word());
-    println!("  for: {}", r.for_);
+    println!("  for: {}", words(c, &r.for_));
     if let Some(a) = &r.asker {
-        println!("  asked by: {a}");
+        println!("  asked by: {}", words(c, a));
     }
     println!("  window: {}", r.window);
-    println!("  runs: {}", shown_argv(&r.argv));
+    println!(
+        "  runs: {}",
+        shown_argv(&crate::timer::log::redact(&r.argv, &c.log.redact))
+    );
     println!("  in: {}", r.dir);
     if let Some(g) = &r.group {
         println!("  group: {g}");
@@ -243,7 +285,7 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
         let by = ev
             .by
             .as_ref()
-            .map(|b| format!(" by {b}"))
+            .map(|b| format!(" by {}", words(c, b)))
             .unwrap_or_default();
         println!("  {} {}{by}", clock.show(ev.t, None), ev.event);
     }

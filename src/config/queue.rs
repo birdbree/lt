@@ -23,7 +23,7 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: a queue's name is letters, digits, - and _, and not \"default\" ([queue] is)"
             );
         }
-        if !n.windows.is_empty() || n.held.enabled.is_some() {
+        if !n.windows.is_empty() || n.held.enabled.is_some() || n.held.env.is_some() {
             bail!(
                 "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
             );
@@ -115,7 +115,7 @@ fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
         if !ok {
             bail!("{at}: [queue.held] env: {n:?} is no variable's name (letters, digits and _)");
         }
-        if n == "PATH" || n.starts_with("LINEAR_TIME") {
+        if n == "PATH" || n.starts_with("LINEAR_TIME_") {
             bail!(
                 "{at}: [queue.held] env: {n} is kept by lt itself (PATH as it was, the shims first; the group; the configuration): leave it out"
             );

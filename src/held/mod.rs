@@ -122,10 +122,11 @@ impl State {
     }
 }
 
-/// A held run as read: what it is and what has happened to it.
-#[derive(Clone, Debug, Serialize)]
+/// A held run as read: what it is and what has happened to it. Not serialisable, so it is
+/// never printed whole: what is printed of it is redacted, and of the environment it keeps
+/// the names alone (`commands::shown_json`).
+#[derive(Clone, Debug)]
 pub struct Entry {
-    #[serde(flatten)]
     pub run: Held,
     pub state: State,
     pub events: Vec<Event>,
