@@ -285,47 +285,47 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
 }
 
 /// When a held run (`#N`) would start, or end, if its window opens on time: for a stamp.
-pub fn moment(c: &Config, id: &str, end: bool) -> Result<f64> {
-    let e = entry(c, id)?;
-    if e.state != State::Held {
-        bail!("{} is {}: it will not start", e.tag(), e.state.word());
+pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
+    let held = entry(conf, id)?;
+    if held.state != State::Held {
+        bail!("{} is {}: it will not start", held.tag(), held.state.word());
     }
-    let w = c.queue.windows.get(&e.run.window).ok_or_else(|| {
+    let window = conf.queue.windows.get(&held.run.window).ok_or_else(|| {
         Error(format!(
             "{} is held for the window {:?}, which is no longer set",
-            e.tag(),
-            e.run.window
+            held.tag(),
+            held.run.window
         ))
     })?;
-    let clock = c.clock()?;
-    let all = super::list(&c.state_dir)?;
-    let p = plan_of(c, w, &clock, &all)?;
-    let r = p
+    let clock = conf.clock()?;
+    let all = super::list(&conf.state_dir)?;
+    let plan = plan_of(conf, window, &clock, &all)?;
+    let row = plan
         .rows
         .iter()
-        .find(|r| r.id == e.run.id)
-        .ok_or_else(|| Error(format!("{} is not in its window's plan", e.tag())))?;
+        .find(|x| x.id == held.run.id)
+        .ok_or_else(|| Error(format!("{} is not in its window's plan", held.tag())))?;
     // A run before it with no estimate makes its start a floor: not a time to write.
-    if let Some(b) = p
+    if let Some(before) = plan
         .rows
         .iter()
-        .take_while(|x| x.id != r.id)
+        .take_while(|x| x.id != row.id)
         .find(|x| x.minutes.is_none())
     {
         bail!(
             "#{} before {} in its window has no estimate (no run of {:?}), so when {} would start cannot be said",
-            b.id,
-            e.tag(),
-            b.kind,
-            e.tag()
+            before.id,
+            held.tag(),
+            before.kind,
+            held.tag()
         );
     }
-    if end && r.minutes.is_none() {
+    if end && row.minutes.is_none() {
         bail!(
             "{} has no estimate (no run of {:?} or of a call like it), so when it would end cannot be said",
-            e.tag(),
-            r.kind
+            held.tag(),
+            row.kind
         );
     }
-    Ok(if end { r.end } else { r.start })
+    Ok(if end { row.end } else { row.start })
 }

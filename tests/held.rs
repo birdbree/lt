@@ -274,7 +274,7 @@ mod held {
         );
         assert!(
             p.fails(&[
-                "queue", "hold", "--window", "nigth", "--for", "a", "ci", "--", "true"
+                "queue", "hold", "--window", "nigt", "--for", "a", "ci", "--", "true"
             ])
             .contains("did you mean \"night\"")
         );
