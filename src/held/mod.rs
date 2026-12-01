@@ -395,6 +395,47 @@ pub fn run_dir_of(root: &Path, run: &Held) -> Result<RunDir> {
     })
 }
 
+/// The project's file (its own, or a directory's) not allowed that sets or changes the window
+/// `name`, where one does: a drain starts no run by it (a rule by use: a window only makes runs
+/// wait, until a drain starts them by it). None where the window comes from the user's own
+/// levels, what is built in, and files allowed alone. A change held back by the allow rule
+/// counts as well: the file is named, and the drain waits for it to be allowed or mended.
+pub fn window_not_allowed(c: &crate::config::Config, name: &str) -> Option<PathBuf> {
+    use crate::levels::{Kind, Origin};
+    let at = format!("queue.windows.{name}");
+    let below = format!("{at}.");
+    let mine = |k: &str| k == at || k.starts_with(&below);
+    let not_allowed = |p: &Path| {
+        c.levels
+            .files
+            .iter()
+            .any(|f| f.path == p && f.kind != Kind::User && !f.trusted)
+    };
+    c.levels
+        .origins
+        .iter()
+        .filter(|(k, _)| mine(k))
+        .find_map(|(_, o)| match o {
+            Origin::File { path, .. } if not_allowed(path) => Some(path.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            c.levels
+                .held
+                .iter()
+                .find(|h| mine(&h.key) && not_allowed(&h.path))
+                .map(|h| h.path.clone())
+        })
+}
+
+/// What is said of a window a drain will refuse: the file, and what lets it go.
+pub fn not_allowed_words(window: &str, file: &Path) -> String {
+    format!(
+        "the window {window} is set or changed by {}, which is not allowed: a drain starts no run by it; read it, then `lt allow` (its runs stay held meanwhile)",
+        file.display()
+    )
+}
+
 /// A drain under `config` refused where runs are still held under another: the windows of the
 /// configuration they were held under start them, and no other's.
 pub fn drain_under(state_dir: &Path, config: Option<&str>) -> Result<()> {

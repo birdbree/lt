@@ -484,6 +484,17 @@ pub fn cmd_drain(c: &Config, only: Option<&str>) -> Result<i32> {
     };
     let mut failed = false;
     for w in ws {
+        // A window a file not allowed sets or changes starts nothing: refused where it was
+        // named, said and counted as failed where every window is drained.
+        if let Some(f) = super::window_not_allowed(c, &w.name) {
+            let why = super::not_allowed_words(&w.name, &f);
+            if only.is_some() {
+                bail!("{why}");
+            }
+            eprintln!("lt: {why}");
+            failed = true;
+            continue;
+        }
         match drain_window(c, &state, w, &clock)? {
             Drained::Done(f) => failed |= f,
             Drained::Held(pid) if only.is_some() => {

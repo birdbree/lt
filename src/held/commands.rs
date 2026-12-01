@@ -185,6 +185,9 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             run.id
         );
     }
+    if let Some(f) = super::window_not_allowed(c, &w.name) {
+        eprintln!("lt: {}", super::not_allowed_words(&w.name, &f));
+    }
     // Said before the plan is made, so a failure after it leaves no doubt that it is held.
     if !json {
         println!("held #{} for the window {}: {}", run.id, w.name, run.kind);
@@ -250,10 +253,19 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
         plans.push(plan_of(c, w, &clock, &all)?);
     }
     let overlaps = overlapping(&plans);
+    // The windows a drain will refuse, and the file that makes it.
+    let refused: Vec<(String, std::path::PathBuf)> = ws
+        .iter()
+        .filter_map(|w| super::window_not_allowed(c, &w.name).map(|f| (w.name.clone(), f)))
+        .collect();
     if json {
+        let drain_refuses: Vec<_> = refused
+            .iter()
+            .map(|(w, f)| serde_json::json!({"window": w, "file": f.display().to_string()}))
+            .collect();
         println!(
             "{}",
-            serde_json::json!({"plans": plans, "for_no_window": orphans, "left_alone": alone, "overlapping": overlaps})
+            serde_json::json!({"plans": plans, "for_no_window": orphans, "left_alone": alone, "overlapping": overlaps, "drain_refuses": drain_refuses})
         );
         return Ok(());
     }
@@ -263,6 +275,9 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
     for p in &plans {
         for l in lines(p, &clock) {
             println!("{l}");
+        }
+        if let Some((w, f)) = refused.iter().find(|(w, _)| *w == p.window) {
+            println!("  {}", super::not_allowed_words(w, f));
         }
     }
     for (a, b) in &overlaps {
