@@ -47,7 +47,7 @@ pub fn find() -> std::result::Result<PathBuf, String> {
 }
 
 /// How long doctor waits for the keeper's answer around `true`.
-pub const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// The most of a keeper's words read back, from the end.
 const WORDS_READ: u64 = 4096;
@@ -111,7 +111,7 @@ fn said_in(at: &Path) -> String {
 }
 
 /// Whether a keeper may hold in this session: found, and not refused when it is run around
-/// `true`, within [`ANSWER_LIMIT`].
+/// `true`, within five seconds (`ANSWER_LIMIT`).
 pub fn allowed_here() -> std::result::Result<(), String> {
     let at = find()?;
     let a = args(0, None);
