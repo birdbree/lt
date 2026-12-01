@@ -35,31 +35,80 @@ fn project(config: &str) -> Project {
     p
 }
 
-/// `lt` with these arguments at the moment `now` (the faked clock), waited on.
+/// `lt` with these arguments at the moment `now` (the faked clock), waited on (two minutes at
+/// most: see `finish`).
 fn at(p: &Project, now: &str, args: &[&str]) -> Out {
-    out(&p
-        .command(args)
-        .env("LINEAR_TIME_TEST_NOW", now)
-        .output()
-        .unwrap())
-}
-
-fn out(o: &std::process::Output) -> Out {
-    Out {
-        code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
-    }
+    finish(spawn(p, now, args))
 }
 
 /// `lt` started at `now` and not waited on (a drain held going by a gate).
 fn spawn(p: &Project, now: &str, args: &[&str]) -> Child {
-    p.command(args)
-        .env("LINEAR_TIME_TEST_NOW", now)
+    spawn_with(p, now, args, &[])
+}
+
+/// As `spawn`, with these variables set.
+fn spawn_with(p: &Project, now: &str, args: &[&str], vars: &[(&str, &str)]) -> Child {
+    let mut c = p.command(args);
+    c.env("LINEAR_TIME_TEST_NOW", now)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    for (k, v) in vars {
+        c.env(k, v);
+    }
+    c.spawn().unwrap()
+}
+
+/// What a started `lt` said and how it exited, waited on two minutes at most: one that runs
+/// longer (a deadlock) is killed and fails the test, never hangs it. Its output is read
+/// beside it, and given up at the same bound (a command it left going may hold the pipe).
+fn finish(mut child: Child) -> Out {
+    use std::io::Read;
+    use std::sync::mpsc;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let read = |r: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_string(&mut text);
+            }
+            let _ = tx.send(text);
+        });
+        rx
+    };
+    let so = read(
+        child
+            .stdout
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>),
+    );
+    let se = read(
+        child
+            .stderr
+            .take()
+            .map(|r| Box::new(r) as Box<dyn Read + Send>),
+    );
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("lt ran two minutes and was killed: a wait that never ends");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let left = |rx: mpsc::Receiver<String>| {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(1))
+            .unwrap_or_default()
+    };
+    Out {
+        code: status.code().unwrap_or(-1),
+        stdout: left(so),
+        stderr: left(se),
+    }
 }
 
 fn until(what: &str, mut ready: impl FnMut() -> bool) {
@@ -89,9 +138,12 @@ fn paired(name: &str) -> String {
     )
 }
 
-/// A line that waits until the file `gate` is there, then writes `NAME ended` to `trace`.
+/// A line that waits until the file `gate` is there (two minutes at most, so a test that
+/// fails first leaves nothing going), then writes `NAME ended` to `trace`.
 fn gated(name: &str) -> String {
-    format!("while [ ! -e gate ]; do sleep 0.05; done; echo {name} ended >> trace")
+    format!(
+        "i=0; while [ ! -e gate ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done; echo {name} ended >> trace"
+    )
 }
 
 fn trace(p: &Project) -> Vec<String> {
@@ -108,6 +160,41 @@ fn events(p: &Project, n: u32) -> Vec<serde_json::Value> {
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
+}
+
+/// A line added to `#n`'s history by hand.
+fn append_event(p: &Project, n: u32, e: &serde_json::Value) {
+    let path = p.state_dir().join(format!("held/{n}/events.jsonl"));
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!("{e}\n"));
+    std::fs::write(&path, text).unwrap();
+}
+
+/// The last line of `#n`'s history.
+fn last_event(p: &Project, n: u32) -> serde_json::Value {
+    events(p, n).pop().expect("a history")
+}
+
+/// A pause file in the project, and the value of `LT_TEST_HELD_PAUSE` that stops a starter
+/// at `point` until it is made.
+fn pause(p: &Project, point: &str) -> (std::path::PathBuf, String) {
+    let file = p.path().join(format!("pause-{point}"));
+    let var = format!("{point}:{}", file.display());
+    (file, var)
+}
+
+/// Waits until a starter stands at its pause.
+fn paused(file: &std::path::Path) {
+    let ready = std::path::PathBuf::from(format!("{}.ready", file.display()));
+    until("the starter at its pause", || ready.is_file());
+}
+
+/// The system's clock now, in seconds: the tests' clock set going is anchored to it.
+fn system_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
 }
 
 fn claim(p: &Project, n: u32) -> std::path::PathBuf {
@@ -265,7 +352,7 @@ fn one_starter_a_run_and_by_hand_it_says_so() {
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert!(!o.stdout.contains("#1 ci started"), "{}", o.stdout);
     std::fs::write(p.path().join("gate"), "").unwrap();
-    let o = out(&first.wait_with_output().unwrap());
+    let o = finish(first);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(trace(&p), ["hand ended"], "run once");
     let running = events(&p, 1)
@@ -279,8 +366,8 @@ fn one_starter_a_run_and_by_hand_it_says_so() {
     assert!(o.stderr.contains("#1 is ended"), "{}", o.stderr);
 }
 
-/// A starter that died: a claim whose process is gone and no `ended` is
-/// ended as lost by the next drain, once, and never run again; a claim made on another host
+/// A starter that died after its command started: a claim whose process is gone, a `running`
+/// and no `ended` is ended as lost by the next drain, once, and never run again; a claim made on another host
 /// is never judged by a pid of this one: left alone, with a line.
 #[test]
 fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
@@ -298,6 +385,12 @@ fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
             serde_json::json!({"pid": pid, "pid_start": null, "host": host, "t": 1_930_384_900.0, "by": "drain night"}).to_string(),
         )
         .unwrap();
+        // Its command had started: a run that may have run is never run again.
+        append_event(
+            &p,
+            n,
+            &serde_json::json!({"event": "running", "t": 1_930_384_900.0, "pid": pid}),
+        );
     }
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -378,7 +471,7 @@ fn a_second_drain_of_a_window_refuses_and_another_window_goes() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(trace(&p).contains(&"early ended".to_string()));
     std::fs::write(p.path().join("gate"), "").unwrap();
-    assert_eq!(out(&first.wait_with_output().unwrap()).code, 0);
+    assert_eq!(finish(first).code, 0);
 }
 
 /// A held run sees a named variable as held, one held unset as
@@ -402,13 +495,16 @@ fn a_held_run_runs_with_the_environment_it_was_held_with() {
     ]);
     c.env("LT_KEPT", "as-held").env_remove("LT_UNSET");
     assert!(c.status().unwrap().success());
-    let o = out(&p
-        .command(&["queue", "drain"])
-        .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
-        .env("LT_KEPT", "the-drains")
-        .env("LT_UNSET", "the-drains")
-        .output()
-        .unwrap());
+    let o = finish(
+        p.command(&["queue", "drain"])
+            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+            .env("LT_KEPT", "the-drains")
+            .env("LT_UNSET", "the-drains")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     assert_eq!(o.code, 0, "{}", o.stderr);
     let line = trace(&p).join("\n");
     assert!(line.contains("kept=as-held"), "{line}");
@@ -465,17 +561,20 @@ fn a_run_going_keeps_its_configuration_until_it_ends() {
     });
     let file = p.path().join("linear-time.toml").display().to_string();
     let under = |p: &Project| {
-        out(&p
-            .command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
-            .env("LINEAR_TIME_CONFIG", &file)
-            .output()
-            .unwrap())
+        finish(
+            p.command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
+                .env("LINEAR_TIME_CONFIG", &file)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
     };
     let o = under(&p);
     assert_ne!(o.code, 0);
     assert!(o.stderr.contains("were held under"), "{}", o.stderr);
     std::fs::write(p.path().join("gate"), "").unwrap();
-    assert_eq!(out(&drain.wait_with_output().unwrap()).code, 0);
+    assert_eq!(finish(drain).code, 0);
     let o = under(&p);
     assert_eq!(o.code, 0, "{}", o.stderr);
 }
@@ -487,12 +586,15 @@ fn a_drain_under_another_configuration_is_refused() {
     let p = project(NIGHT);
     hold(&p, "x", &traced("x"));
     let file = p.path().join("linear-time.toml").display().to_string();
-    let o = out(&p
-        .command(&["queue", "drain"])
-        .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
-        .env("LINEAR_TIME_CONFIG", &file)
-        .output()
-        .unwrap());
+    let o = finish(
+        p.command(&["queue", "drain"])
+            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+            .env("LINEAR_TIME_CONFIG", &file)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     assert_ne!(o.code, 0);
     assert!(
         o.stderr.contains("LINEAR_TIME_CONFIG unset") && o.stderr.contains(&file),
@@ -606,11 +708,14 @@ fn a_later_lts_run_is_set_aside_by_cancel_force() {
     std::fs::write(&ev, text).unwrap();
     let file = p.path().join("linear-time.toml").display().to_string();
     let under = |p: &Project| {
-        out(&p
-            .command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
-            .env("LINEAR_TIME_CONFIG", &file)
-            .output()
-            .unwrap())
+        finish(
+            p.command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
+                .env("LINEAR_TIME_CONFIG", &file)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
     };
     assert!(under(&p).stderr.contains("were held under"));
     assert!(
@@ -727,4 +832,525 @@ fn the_child_reads_its_checkouts_configuration_not_its_directorys() {
         "the run kept in the checkout's own record"
     );
     assert!(!p.path().join("sub/.linear-time").exists(), "not in sub's");
+}
+
+/// The directory is judged again once it is entered: a part of its path made a link out of
+/// the checkout between the judging and the entering (a pull at that moment) is caught there,
+/// and nothing runs outside; the run leaves, `why: "outside"`.
+#[test]
+fn a_directory_made_a_link_after_it_was_judged_is_caught_once_entered() {
+    let p = held_in_sub();
+    let elsewhere = Project::new(None);
+    let (file, var) = pause(&p, "enter");
+    let starter = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    std::fs::remove_dir(p.path().join("sub")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), p.path().join("sub")).unwrap();
+    std::fs::write(&file, "").unwrap();
+    let o = finish(starter);
+    assert!(!elsewhere.path().join("marker").exists(), "ran outside");
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("leads outside"), "{}", o.stderr);
+    let last = last_event(&p, 1);
+    assert_eq!(last["event"], "left", "{last}");
+    assert_eq!(last["why"], "outside", "{last}");
+}
+
+/// A run claimed first is not cancelled: `cancel` takes the held runs' lock as the claim
+/// does, sees the claim, and says the run is starting and what stops it; the run runs.
+#[test]
+fn a_run_claimed_first_is_not_cancelled() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (file, var) = pause(&p, "claimed");
+    let starter = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    let o = at(&p, IN_NIGHT, &["queue", "cancel", "1"]);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("#1 is starting") && o.stderr.contains("not cancelled"),
+        "{}",
+        o.stderr
+    );
+    std::fs::write(&file, "").unwrap();
+    let o = finish(starter);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+}
+
+/// A run cancelled first is never started: the starter, let go after the cancel, reads the
+/// state again under the lock, starts nothing and says so; no claim is left behind.
+#[test]
+fn a_run_cancelled_first_is_never_started() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (file, var) = pause(&p, "claim");
+    let starter = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    p.ok(&["queue", "cancel", "1"]);
+    std::fs::write(&file, "").unwrap();
+    let o = finish(starter);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("#1 is cancelled"), "{}", o.stderr);
+    assert_eq!(trace(&p), Vec::<String>::new());
+    assert!(!claim(&p, 1).exists());
+    assert_eq!(last_event(&p, 1)["event"], "cancelled");
+}
+
+/// The queue's classes for the tests that hold a run back in it: `ci` and `block` share one
+/// class that lets one go at a time.
+const ONE_AT_A_TIME: &str = "[queue.classes.light]\nkinds = [\"ci\", \"block\"]\nat_once = 1\n";
+
+/// A run of `block` started at `now` that holds the class until the gate is made; waited for
+/// until it is going.
+fn blocker(p: &Project, now: &str) -> Child {
+    let line = format!("echo blocker began >> trace; {}", gated("blocker"));
+    let b = spawn(
+        p,
+        now,
+        &["run", "--queue", "block", "--", "sh", "-c", &line],
+    );
+    until("the blocker going", || {
+        trace(p).contains(&"blocker began".to_string())
+    });
+    b
+}
+
+/// `until` holds for the command, not only for the drain's spawning: a run whose turn in the
+/// queue comes after `until` leaves the queue unrun, `why: "until"`, and stays held for the
+/// next opening, with one `left` line.
+#[test]
+fn a_drains_run_whose_turn_comes_past_until_leaves_unrun_and_stays_held() {
+    let p = project(&format!("{NIGHT}{ONE_AT_A_TIME}"));
+    hold(&p, "late", &traced("late"));
+    let t0 = system_now();
+    // Three seconds before `until`, and moving.
+    let now = format!("2031-03-05T08:29:57Z~{t0}");
+    let b = blocker(&p, &now);
+    let drain = spawn(&p, &now, &["queue", "drain"]);
+    until("#1 claimed", || claim(&p, 1).is_file());
+    while system_now() < t0 + 4.0 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    let o = finish(drain);
+    assert_eq!(finish(b).code, 0);
+    assert!(
+        !trace(&p).contains(&"late began".to_string()),
+        "{:?}\n{}",
+        trace(&p),
+        o.stdout
+    );
+    let last = last_event(&p, 1);
+    assert_eq!(last["event"], "left", "{last}");
+    assert_eq!(last["why"], "until", "{last}");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+    let left: Vec<_> = left_lines(&p)
+        .into_iter()
+        .filter(|l| l["held"] == 1)
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["why"], "until");
+    assert!(
+        o.stdout.contains("#1 left the queue unrun (until)"),
+        "{}",
+        o.stdout
+    );
+}
+
+/// A held run that leaves the queue without running (given up at `max_wait`, or taken out by
+/// `lt queue leave`) has not ended: `left` with its reason, and still held; the next
+/// drain runs it.
+#[test]
+fn a_held_run_that_leaves_the_queue_unrun_stays_held() {
+    let p = project(&format!("{NIGHT}{ONE_AT_A_TIME}"));
+    hold(&p, "one", &traced("one"));
+    let b = blocker(&p, IN_NIGHT);
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &[
+            "run",
+            "--queue",
+            "--max-wait",
+            "0.3 s",
+            "--then",
+            "fail",
+            "--held-run",
+            "1",
+        ],
+    );
+    assert_eq!(o.code, 75, "{}", o.stderr);
+    let last = last_event(&p, 1);
+    assert_eq!(last["event"], "left", "{last}");
+    assert_eq!(last["why"], "gave-up", "{last}");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+    let waiter = spawn(&p, IN_NIGHT, &["run", "--queue", "--held-run", "1"]);
+    let pid = waiter.id().to_string();
+    until("the waiter taken out", || {
+        at(&p, IN_NIGHT, &["queue", "leave", "--pid", &pid]).code == 0
+    });
+    let o = finish(waiter);
+    assert_eq!(o.code, 79, "{}", o.stderr);
+    let last = last_event(&p, 1);
+    assert_eq!(last["why"], "leave", "{last}");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+    assert!(events(&p, 1).iter().all(|e| e["event"] != "ended"));
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    assert_eq!(finish(b).code, 0);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(trace(&p).contains(&"one ended".to_string()));
+}
+
+/// A drain that reaches `until` with runs left writes each its `left` (`why: "until"`) once,
+/// as a drain called between openings does.
+#[test]
+fn a_drain_that_reaches_until_keeps_each_run_left() {
+    let p = project(NIGHT);
+    hold(&p, "long", &format!("sleep 4; {}", traced("long")));
+    hold(&p, "after", &traced("after"));
+    let now = format!("2031-03-05T08:29:58Z~{}", system_now());
+    let o = finish(spawn(&p, &now, &["queue", "drain"]));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout
+            .contains("left for the next opening: #2 (until passed)"),
+        "{}",
+        o.stdout
+    );
+    let last = last_event(&p, 2);
+    assert_eq!(last["event"], "left", "{last}");
+    assert_eq!(last["why"], "until", "{last}");
+    let left: Vec<_> = left_lines(&p)
+        .into_iter()
+        .filter(|l| l["held"] == 2)
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    // A drain between openings writes no second line for that opening.
+    at(&p, PAST_UNTIL, &["queue", "drain"]);
+    assert_eq!(left_lines(&p).iter().filter(|l| l["held"] == 2).count(), 1);
+}
+
+/// A starter that fails after its claim and before the command starts says so itself (`left`,
+/// `why: "failed"`, with the error), sets its claim aside, and the run stays held for the
+/// next start: never "lost".
+#[test]
+fn a_starter_that_fails_after_its_claim_says_so_and_the_run_stays_held() {
+    let p = project(NIGHT);
+    let alt = p.path().join("alt.toml");
+    std::fs::write(&alt, format!("root = true\n{NIGHT}")).unwrap();
+    let alt_s = alt.display().to_string();
+    let mut c = p.command(&[
+        "queue",
+        "hold",
+        "--for",
+        "x",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        &traced("x"),
+    ]);
+    c.env("LINEAR_TIME_CONFIG", &alt_s);
+    assert!(c.status().unwrap().success());
+    // The configuration it was held under is broken now: its starter cannot read it.
+    std::fs::write(&alt, "root = true\n[queue.windows.night\n").unwrap();
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    let last = last_event(&p, 1);
+    assert_eq!(last["event"], "left", "{last}");
+    assert_eq!(last["why"], "failed", "{last}");
+    assert!(last["error"].is_string(), "{last}");
+    assert!(!claim(&p, 1).exists(), "its claim set aside");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+    // Mended, the next start runs it, once.
+    std::fs::write(&alt, format!("root = true\n{NIGHT}")).unwrap();
+    let o = finish(
+        p.command(&["queue", "drain"])
+            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+            .env("LINEAR_TIME_CONFIG", &alt_s)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+    assert!(!o.stdout.contains("lost"), "{}", o.stdout);
+}
+
+/// A drain's run refused because another starter claimed it meanwhile was not started here:
+/// "not started", named, and no failure of the drain.
+#[test]
+fn a_drains_run_claimed_by_a_hand_meanwhile_is_not_started_and_no_failure() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (file, var) = pause(&p, "claim");
+    let drain = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    std::fs::write(&file, "").unwrap();
+    let o = finish(drain);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout.contains("#1 not started: claimed by pid") && o.stdout.contains("by hand"),
+        "{}",
+        o.stdout
+    );
+    assert_eq!(trace(&p), ["x began", "x ended"], "run once");
+}
+
+/// The command's process group is kept in the run's history as it starts (`group`, after
+/// `running`), so what stops the run later reaches all it started.
+#[test]
+fn a_held_runs_history_keeps_its_process_group() {
+    let p = project(NIGHT);
+    hold(&p, "g", "echo $$ > leader");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let leader: i64 = std::fs::read_to_string(p.path().join("leader"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let names: Vec<_> = events(&p, 1)
+        .iter()
+        .map(|e| e["event"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["held", "running", "group", "ended"]);
+    let group = events(&p, 1)
+        .into_iter()
+        .find(|e| e["event"] == "group")
+        .unwrap();
+    assert_eq!(group["pgid"], leader, "{group}");
+}
+
+/// With `[queue.held] enabled = false`, a start by hand refuses as the drain does.
+#[test]
+fn turned_off_a_start_by_hand_refuses() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    p.write(
+        "linear-time.toml",
+        &format!("root = true\n{NIGHT}[queue.held]\nenabled = false\n"),
+    );
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
+    assert_eq!(trace(&p), Vec::<String>::new());
+}
+
+/// `log` of a run started by hand says when, and by which process.
+#[test]
+fn log_of_a_run_started_by_hand_says_when_and_by_which_process() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    assert_eq!(at(&p, IN_NIGHT, &["run", "--held-run", "1"]).code, 0);
+    let o = at(&p, IN_NIGHT, &["queue", "log", "1"]);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr
+            .contains("started by hand at 2031-03-05 00:10 (pid "),
+        "{}",
+        o.stderr
+    );
+}
+
+/// A drain of every window goes on past one another drain holds, and says it skipped it.
+#[test]
+fn a_drain_of_every_window_skips_one_being_drained_and_says_so() {
+    let p = project(&format!(
+        "{NIGHT}[queue.windows.zz]\nfrom = \"00:00\"\nuntil = \"06:00\"\n[queue.classes.light]\nkinds = [\"ci\"]\nat_once = 4\n"
+    ));
+    hold(&p, "held open", &gated("night"));
+    p.ok(&[
+        "queue",
+        "hold",
+        "--window",
+        "zz",
+        "--for",
+        "after",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        &traced("zz"),
+    ]);
+    let first = spawn(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
+    until("the night's run claimed", || claim(&p, 1).is_file());
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(trace(&p).contains(&"zz ended".to_string()), "{}", o.stdout);
+    assert!(
+        o.stderr
+            .contains("skipped the window night: it is being drained by pid"),
+        "{}",
+        o.stderr
+    );
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    assert_eq!(finish(first).code, 0);
+}
+
+// ------------------------------------------------- a starter killed at each point
+
+/// Killed after its claim and before its command started: the run never ran, so the next
+/// drain sets the claim aside (`left`, `why: "failed"`) and runs it, once.
+#[test]
+fn a_starter_killed_after_its_claim_is_run_by_the_next_drain() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_STOP", "claimed")],
+    ));
+    assert_eq!(o.code, 9, "{}", o.stderr);
+    assert!(claim(&p, 1).is_file());
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+    assert!(events(&p, 1).iter().any(|e| e["why"] == "failed"));
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(trace(&p), ["x began", "x ended"], "once");
+}
+
+/// Killed while its command goes: the command is not run again, and is not called lost while
+/// its group still runs; once it has ended, the next drain ends the run as lost, once.
+#[test]
+fn a_starter_killed_while_its_command_goes_is_never_run_twice() {
+    let p = project(NIGHT);
+    hold(&p, "x", &format!("echo x began >> trace; {}", gated("x")));
+    let mut starter = spawn(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    until("its group kept", || {
+        events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    starter.kill().unwrap();
+    starter.wait().unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout
+            .contains("#1: its starter is gone; its command still runs"),
+        "{}",
+        o.stdout
+    );
+    assert!(events(&p, 1).iter().all(|e| e["event"] != "ended"));
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    until("the command ended", || {
+        trace(&p).contains(&"x ended".to_string())
+    });
+    // Its group gone too: lost, once.
+    until("the group gone", || {
+        let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+        o.stdout.contains("#1 ended as lost")
+    });
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(trace(&p), ["x began", "x ended"], "run once");
+    assert_eq!(
+        events(&p, 1)
+            .iter()
+            .filter(|e| e["event"] == "ended")
+            .count(),
+        1
+    );
+}
+
+/// Killed after `ended`: the run stays ended, never lost, never run again.
+#[test]
+fn a_starter_killed_after_ended_leaves_the_run_ended() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_STOP", "ended")],
+    ));
+    assert_eq!(o.code, 9, "{}", o.stderr);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(!o.stdout.contains("lost"), "{}", o.stdout);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+    let last = last_event(&p, 1);
+    assert_eq!(last["event"], "ended", "{last}");
+    assert_eq!(last["exit"], 0, "{last}");
+}
+
+/// A drain killed while its runs go: they go on, the next drain leaves them alone (their
+/// starters live), and each runs once.
+#[test]
+fn a_drain_killed_while_its_runs_go_leaves_them_to_end_once() {
+    let p = project(NIGHT);
+    hold(&p, "x", &format!("echo x began >> trace; {}", gated("x")));
+    let mut drain = spawn(&p, IN_NIGHT, &["queue", "drain"]);
+    until("#1 going", || {
+        events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    drain.kill().unwrap();
+    drain.wait().unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(!o.stdout.contains("#1 ci started"), "{}", o.stdout);
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    until("#1 ended", || last_event(&p, 1)["event"] == "ended");
+    assert_eq!(last_event(&p, 1)["exit"], 0);
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+}
+
+/// Two starters let go together, many times over: one runs the run, the other starts
+/// nothing; never both.
+#[test]
+fn two_starters_let_go_together_run_it_once() {
+    let p = project(NIGHT);
+    for round in 1..=8_u32 {
+        hold(&p, "race", &format!("echo r{round} >> trace"));
+        let n = round.to_string();
+        let (file, var) = pause(&p, &format!("claim{round}"));
+        let var = var.replacen(&format!("claim{round}:"), "claim:", 1);
+        let a = spawn_with(
+            &p,
+            IN_NIGHT,
+            &["run", "--held-run", &n],
+            &[("LT_TEST_HELD_PAUSE", &var)],
+        );
+        let b = spawn_with(
+            &p,
+            IN_NIGHT,
+            &["run", "--held-run", &n],
+            &[("LT_TEST_HELD_PAUSE", &var)],
+        );
+        paused(&file);
+        std::fs::write(&file, "").unwrap();
+        let codes = [finish(a).code, finish(b).code];
+        assert!(codes.contains(&0) && codes.contains(&2), "{codes:?}");
+        let ran = trace(&p)
+            .iter()
+            .filter(|l| **l == format!("r{round}"))
+            .count();
+        assert_eq!(ran, 1, "round {round}");
+    }
 }

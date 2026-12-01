@@ -79,6 +79,32 @@ fn by_words(by: &str) -> String {
     by.replacen(':', " ", 1)
 }
 
+/// A test's point in a start (debug builds alone, as the record's own kill points are):
+/// `LT_TEST_HELD_STOP=<point>` stops the starter dead there, as a kill would;
+/// `LT_TEST_HELD_PAUSE=<point>:<file>` makes `<file>.ready` and waits there (a minute at most)
+/// until `<file>` is made, so a test can change the world between two steps.
+fn test_point(point: &str) {
+    if crate::test_var("LT_TEST_HELD_STOP").is_some_and(|v| v == point) {
+        std::process::exit(9);
+    }
+    let Some(v) = crate::test_var("LT_TEST_HELD_PAUSE") else {
+        return;
+    };
+    let v = v.to_string_lossy().into_owned();
+    let Some((at, file)) = v.split_once(':') else {
+        return;
+    };
+    if at != point {
+        return;
+    }
+    // write: a test's own file, named by the test, in a debug build alone
+    let _ = std::fs::write(format!("{file}.ready"), "");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !std::fs::exists(file).unwrap_or(false) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// `lt run --held-run N [--held-by drain:W]`: the held run started, by its claim; its exit.
 pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Result<i32> {
     let c = crate::config::load(true)?;
@@ -126,14 +152,17 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         by: by.clone(),
     };
     let text = serde_json::to_vec(&claim).map_err(|e| Error(e.to_string()))?;
+    test_point("claim");
     if !fsutil::write_new(&run_dir(&state, n)?.join(CLAIM), &text)? {
         bail!("{}", claimed(claim_of(&state, n)));
     }
+    test_point("claimed");
     let run = &e.run;
     let dir = match where_to_run(&c, &state, &e)? {
         Ok(d) => d,
         Err(why) => bail!("{why}: not run"),
     };
+    test_point("enter");
     // The environment it was held with, over this one; then its directory.
     let shims = state.join("shims");
     for (k, v) in super::env_for(run, Some(&shims)) {
@@ -183,6 +212,7 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         json!((began.elapsed().as_secs_f64() / 60.0 * 1000.0).round() / 1000.0),
     );
     super::event_with(&state, n, "ended", clock.epoch(), None, more)?;
+    test_point("ended");
     Ok(code)
 }
 
