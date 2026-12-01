@@ -3208,3 +3208,151 @@ fn a_waiter_whose_program_is_gone_ends_with_a_failure() {
     let said = format!("{}{}", o.stdout, o.stderr);
     assert!(said.contains("gone or replaced"), "{said}");
 }
+
+// `[queue.windows.NAME] keep_awake`: a keeper of the platform's own (macOS's `caffeinate`,
+// Linux's `systemd-inhibit`), faked on `PATH`, that ends by itself with the run's starter.
+
+/// The window every test drains, keeping the machine awake while its runs go.
+const AWAKE: &str = "[time]\nzone = \"UTC\"\n[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\nkeep_awake = true\n";
+
+/// A `PATH` whose first directory holds a fake of this platform's keeper: it writes its
+/// arguments to `keeper.log`, waits as the real one does while the process it is given lives
+/// (on Linux, by running the command it is given), then writes `ended`.
+fn fake_keeper(p: &Project) -> String {
+    let log = p.path().join("keeper.log").display().to_string();
+    let script = if cfg!(target_os = "macos") {
+        (
+            "caffeinate",
+            format!(
+                "echo \"$*\" >> '{log}'\nwhile kill -0 \"$3\" 2>/dev/null; do sleep 0.05; done\necho ended >> '{log}'"
+            ),
+        )
+    } else {
+        (
+            "systemd-inhibit",
+            format!(
+                "echo \"$*\" >> '{log}'\nwhile [ \"${{1#--}}\" != \"$1\" ]; do shift; done\n\"$@\"\necho ended >> '{log}'"
+            ),
+        )
+    };
+    let bin = common::programs(&p.path().join("keeper"), &[(script.0, &script.1)]);
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+fn keeper_log(p: &Project) -> Vec<String> {
+    std::fs::read_to_string(p.path().join("keeper.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
+/// A held run of a `keep_awake` window keeps the machine awake while it goes: the keeper is
+/// started as its command starts, watching the run's starter, and ends by itself once the run
+/// has ended.
+#[test]
+fn keep_awake_keeps_the_machine_awake_while_a_held_run_goes_and_its_keeper_ends_by_itself() {
+    let p = project(AWAKE);
+    let path = fake_keeper(&p);
+    hold(&p, "x", &gated("x"));
+    let d = spawn_with(&p, IN_NIGHT, &["queue", "drain"], &[("PATH", &path)]);
+    until("the run going", || {
+        events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    until("the keeper started", || !keeper_log(&p).is_empty());
+    let claim: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(claim(&p, 1)).unwrap()).unwrap();
+    let starter = claim["pid"].as_u64().unwrap().to_string();
+    let first = keeper_log(&p)[0].clone();
+    let words: Vec<&str> = first.split_whitespace().collect();
+    if cfg!(target_os = "macos") {
+        assert_eq!(words, ["-i", "-w", starter.as_str()], "{first}");
+    } else {
+        assert!(first.starts_with("--what=idle --mode=block"), "{first}");
+        assert_eq!(words.last(), Some(&starter.as_str()), "{first}");
+    }
+    assert!(
+        !keeper_log(&p).contains(&"ended".to_string()),
+        "it lasts while the run goes"
+    );
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    let o = finish(d);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    until("the keeper ended by itself", || {
+        keeper_log(&p).contains(&"ended".to_string())
+    });
+    assert_eq!(keeper_log(&p).len(), 2, "{:?}", keeper_log(&p));
+}
+
+/// `keep_awake` starts a program, so a project's file not allowed sets it for nothing: no keeper
+/// until `lt allow`, and then the next run has one.
+#[test]
+fn keep_awake_from_a_file_not_allowed_waits_for_lt_allow() {
+    let p = Project::new(Some(AWAKE));
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+    }
+    let path = fake_keeper(&p);
+    hold(&p, "x", &traced("x"));
+    let by_hand = |p: &Project, n: &str| {
+        finish(spawn_with(
+            p,
+            IN_NIGHT,
+            &["run", "--held-run", n],
+            &[("PATH", &path)],
+        ))
+    };
+    let o = by_hand(&p, "1");
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(keeper_log(&p).is_empty(), "{:?}", keeper_log(&p));
+    p.ok(&["allow", "--yes"]);
+    hold(&p, "y", &traced("y"));
+    let o = by_hand(&p, "2");
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    until("the keeper ended by itself", || {
+        keeper_log(&p).contains(&"ended".to_string())
+    });
+    assert_eq!(keeper_log(&p).len(), 2, "{:?}", keeper_log(&p));
+}
+
+/// Doctor warns where a window keeps the machine awake and no keeper is to be had (its program
+/// not on `PATH`), and not where one is.
+#[test]
+fn doctor_says_where_keep_awake_has_no_keeper() {
+    let p = project(AWAKE);
+    hold(&p, "x", &traced("x"));
+    let says = |path: &str| -> Vec<serde_json::Value> {
+        let o = finish(spawn_with(
+            &p,
+            IN_NIGHT,
+            &["doctor", "--json"],
+            &[("PATH", path)],
+        ));
+        let all: serde_json::Value = serde_json::from_str(&o.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}{}", o.stdout, o.stderr));
+        all.as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f["id"] == "held.windows"
+                    && f["status"] == "warn"
+                    && f["what"].as_str().is_some_and(|x| x.contains("keep_awake"))
+            })
+            .cloned()
+            .collect()
+    };
+    let none = p.path().join("no-keeper");
+    std::fs::create_dir(&none).unwrap();
+    let f = says(&none.display().to_string());
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(
+        f[0]["what"].as_str().is_some_and(|x| x.contains("night")),
+        "{f:?}"
+    );
+    let f = says(&fake_keeper(&p));
+    assert!(f.is_empty(), "{f:?}");
+}
