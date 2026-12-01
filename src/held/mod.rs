@@ -274,9 +274,24 @@ pub fn held_under(state_dir: &Path) -> Option<Option<String>> {
     serde_json::from_str::<Under>(&text).ok().map(|u| u.config)
 }
 
+/// The lock a hold takes over its two steps, which configuration and then the run
+/// (`held/.lock`): so of two holders under two configurations exactly one holds, and the
+/// record is never replaced while a run held under it is being made. The system lets it go
+/// when its holder exits or dies.
+pub fn lock(state_dir: &Path) -> Result<fsutil::Lock> {
+    let wait = std::time::Duration::from_secs(30);
+    fsutil::Lock::take(&dir_in(state_dir).join(".lock"), wait)?.ok_or_else(|| {
+        Error(
+            "another lt has been holding a run in this checkout for 30 s and still is: try again"
+                .into(),
+        )
+    })
+}
+
 /// A hold under `config` (`LINEAR_TIME_CONFIG`'s value, None: unset) checked against the one
 /// the checkout's runs still held were held under, and refused where it is another; recorded
-/// where none is still held, so one held after the rest have gone sets it anew.
+/// where none is still held, so one held after the rest have gone sets it anew. Called under
+/// [`lock`], with the run added before it is let go.
 pub fn hold_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
     let says = |c: Option<&str>| {
         c.map_or_else(

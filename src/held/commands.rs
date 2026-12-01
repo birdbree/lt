@@ -148,6 +148,8 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         env.insert(k.clone(), var(k)?);
     }
     let config = var(crate::levels::ENV_CONFIG)?.filter(|v| !v.is_empty());
+    // One step under the lock: the configuration checked (or recorded), then the run made.
+    let lock = super::lock(&state)?;
     super::hold_under(&state, config.as_deref())?;
     let run = super::add(
         &state,
@@ -169,6 +171,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         },
         h.asker,
     )?;
+    drop(lock);
     // A project's `env` not yet allowed kept nothing: said each time, or the run starts hours
     // later without what it needs.
     for held in c.levels.held.iter().filter(|x| x.key == "queue.held.env") {
