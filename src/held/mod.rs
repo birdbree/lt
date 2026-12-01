@@ -357,20 +357,9 @@ pub fn config_here() -> Option<String> {
 /// under the root it has now. One that would lead out of the root (an absolute path, a `..`)
 /// is refused: `run.json` is read from disk, and a directory is no place to trust blindly.
 pub fn run_dir_of(root: &Path, run: &Held) -> Result<PathBuf> {
-    let rel = Path::new(&run.dir);
-    let inside = rel.components().all(|c| {
-        matches!(
-            c,
-            std::path::Component::Normal(_) | std::path::Component::CurDir
-        )
-    });
-    if !inside {
-        return Err(Error(format!(
-            "#{}: its directory {:?} leads out of the project: not run",
-            run.id, run.dir
-        )));
-    }
-    Ok(crate::levels::normal(&root.join(rel)))
+    let dir = crate::name::InsideDir::checked(&run.dir)
+        .map_err(|e| Error(format!("#{}: {e}: not run", run.id)))?;
+    Ok(crate::levels::normal(&dir.path_in(root)))
 }
 
 /// A drain under `config` refused where runs are still held under another: the windows of the

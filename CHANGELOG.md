@@ -22,6 +22,13 @@ keeps are what a version number promises.
   it was held, beside the three it always keeps: `PATH`, `LINEAR_TIME_CONFIG` and the group.
   Held runs are kept in your state for the checkout (`held/N/`), readable by you alone, under
   the one configuration they were held under; a later lt's held runs are left alone.
+- **Draining a window by hand:** `lt queue drain [--window W]` starts the window's held runs in
+  their order, `at_once` at a time, each through the queue as `lt run --queue` starts one,
+  their output kept for `lt queue log N`; one drain a window and one starter a run (a claim);
+  a run whose starter died is ended as lost; past `until` a run is kept for the next opening.
+  A drain refuses where a project file allowed has changed since. `lt queue cancel N --force`
+  sets aside a later lt's run. A run that leaves the queue without running (`lt queue leave`,
+  or `max_wait` with `then = "fail"`) keeps a `left` line in the record.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

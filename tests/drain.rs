@@ -408,7 +408,7 @@ fn a_held_run_runs_with_the_environment_it_was_held_with() {
     assert!(line.contains(&format!("path={shims}:")), "{line}");
 }
 
-/// A later lt's runs are left alone: a run of a later form, and one whose last
+/// A later lt's runs are left alone: a run of a later version, and one whose last
 /// event this lt does not know, are never started; the drain's closing lines name them.
 #[test]
 fn a_later_form_or_an_unknown_state_is_never_started() {
@@ -419,7 +419,7 @@ fn a_later_form_or_an_unknown_state_is_never_started() {
     let run = held.join("1/run.json");
     let mut v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&run).unwrap()).unwrap();
-    v["form"] = 2.into();
+    v["version"] = 2.into();
     std::fs::write(&run, v.to_string()).unwrap();
     let ev = held.join("2/events.jsonl");
     let mut text = std::fs::read_to_string(&ev).unwrap();
@@ -430,7 +430,7 @@ fn a_later_form_or_an_unknown_state_is_never_started() {
     assert!(trace(&p).is_empty(), "{:?}", trace(&p));
     assert!(
         o.stdout
-            .contains("left alone: #1 (held by a later lt (form 2))"),
+            .contains("left alone: #1 (held by a later lt (version 2))"),
         "{}",
         o.stdout
     );

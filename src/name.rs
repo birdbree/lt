@@ -194,6 +194,35 @@ pub mod of {
     );
 }
 
+/// A directory inside a project, relative to its root, as a held run keeps it: plain parts
+/// alone (not absolute, no `..`; `.` for the root itself), so whatever root it is put under, it
+/// stays inside. Made only by [`InsideDir::checked`].
+pub struct InsideDir(PathBuf);
+
+impl InsideDir {
+    /// `text` as a directory inside a root, or the refusal saying what it must be.
+    pub fn checked(text: &str) -> Result<InsideDir> {
+        let p = PathBuf::from(text);
+        let plain = p.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+        if text.is_empty() || !plain {
+            return Err(Error(format!(
+                "{text:?}: a directory inside the project, relative to its root, with no `..`: refused"
+            )));
+        }
+        Ok(InsideDir(p))
+    }
+
+    /// The directory under `dir`, the root it is inside.
+    pub fn path_in(&self, dir: &Path) -> PathBuf {
+        dir.join(&self.0)
+    }
+}
+
 /// A name that has passed `K`'s rule: one file's name, directly in whatever directory it is
 /// joined to. Made only by [`Name::checked`] and [`Name::ok`].
 pub struct Name<K>(String, PhantomData<fn() -> K>);

@@ -90,6 +90,42 @@ then; no plan made now can see that.
   a run before it has no estimate, the plan leaves it for the next opening, or held runs are
   turned off.
 
+## Draining a window
+
+`lt queue drain [--window W]` starts a window's held runs, if the window is open: in the order
+they were held, `at_once` at a time, each as `lt run --queue` starts one (timed, kept in the
+record, waiting its turn in the queue). Outside the window it says when the window opens and
+starts nothing. It says each run as it starts and ends, exits 1 where one failed, and reads
+the list again before each start, so a run held or cancelled meanwhile is seen. Nothing starts
+a drain by itself yet: a person, or an agent, runs it inside the window.
+
+A window's `at_once` is the most the drain starts together; the queue's classes still decide how
+many actually run at once, so a held run may wait in the queue as any run does.
+
+- **One drain a window.** A second drain of the same window refuses, naming the first; a drain
+  of another window, or of another checkout, goes.
+- **One starter a run.** Whoever starts a held run first claims it (`held/N/claim.json`), and
+  any other starter is refused, naming who holds it. `lt run --held-run N` starts one held run
+  at once, window or not; its history says it was started by hand.
+- **A starter that died.** A run claimed on this host whose starter is gone, with no end, is
+  ended as lost by the next drain, and never started again. One claimed on another host (your
+  state on a shared home) is left alone, and said so.
+- **Past `until`** nothing is started; each run left is said, kept held for the next opening,
+  and its leaving is kept once in the record (`left`, why `until`).
+- **Its output** is kept in `held/N/log` (`lt queue log N`). A run started by hand writes its
+  output where it was started.
+- **A later lt's runs** (a later version of `run.json`'s format, or an event this lt does not
+  know) are never started; the drain names them. `lt queue cancel N --force` sets such a run
+  aside, so it no longer counts as held.
+
+**What a drain trusts.** Between a hold and its drain the project's files can change (a pull).
+At drain time lt reads from the project what any use of it reads, its configuration and its
+shims' definitions, each under the allow rule, and nothing else: the command, its directory and
+its environment are what was held, from your own state. A project file that you allowed and
+that has changed since is no agreement: the drain refuses, naming it, and the runs stay held
+until you have read it and run `lt allow`. A drain under another `LINEAR_TIME_CONFIG` than the
+runs were held under is refused too.
+
 ## Where they are kept
 
 In your own state for the checkout, never in the project ([what lt keeps](../kept.md)):
