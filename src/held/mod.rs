@@ -259,7 +259,7 @@ fn numbers(held: &Path) -> Vec<u64> {
 const UNDER: &str = "config.json";
 
 /// `held/config.json`: the value of `LINEAR_TIME_CONFIG` the checkout's held runs were held
-/// under (None: unset). Whatever starts them reads the checkout's windows through it, never
+/// under, as an absolute path (None: unset). Whatever starts them reads the checkout's windows through it, never
 /// through a run's own `config`.
 #[derive(Serialize, Deserialize)]
 struct Under {

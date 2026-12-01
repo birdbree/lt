@@ -48,7 +48,8 @@ was kept. The names themselves are checked wherever the file is read, allowed or
 
 **One configuration a checkout.** The windows that start a checkout's held runs are those of
 the configuration they were held under (`LINEAR_TIME_CONFIG`'s value, or none), recorded
-beside them when the first is held. A hold under another is refused, naming both, while any
+beside them when the first is held, as an absolute path (so `linear-time.toml` and the full path
+to it agree). A hold under another is refused, naming both, while any
 run is still held there. A hold checks this and makes its run under one lock, so of two holds
 at once under two configurations exactly one is taken.
 

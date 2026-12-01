@@ -273,7 +273,8 @@ pub fn above_top_said(start: &Path) -> Option<String> {
     ))
 }
 
-fn expand(s: &str) -> PathBuf {
+/// A path as the configuration writes it, `~/` taken as the home directory.
+pub(crate) fn expand(s: &str) -> PathBuf {
     match (s.strip_prefix("~/"), fsutil::home()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(s),

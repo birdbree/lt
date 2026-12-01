@@ -150,7 +150,15 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     let config = var(crate::levels::ENV_CONFIG)?.filter(|v| !v.is_empty());
     // One step under the lock: the configuration checked (or recorded), then the run made.
     let lock = super::lock(&state)?;
-    super::hold_under(&state, config.as_deref())?;
+    // Recorded as an absolute path, made from the holder's working directory (not resolved
+    // through links): a relative name and the absolute one agree, and the record is read later
+    // from no directory in particular.
+    let under = config.as_deref().map(|v| {
+        crate::levels::normal(&cwd.join(crate::levels::expand(v)))
+            .display()
+            .to_string()
+    });
+    super::hold_under(&state, under.as_deref())?;
     let run = super::add(
         &state,
         Held {
