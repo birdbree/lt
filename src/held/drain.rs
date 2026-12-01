@@ -329,27 +329,7 @@ fn start_claimed(
         crate::timer::Speech::Stdout,
     );
     if let Some(left) = t.starter.left.take() {
-        if left.why == "outside" {
-            // Its `left` line is the timer's, written as it left.
-            let why = leave_for_good(c, state, e, "outside", false)?;
-            eprintln!("lt: {why}: not run");
-            return Ok(code);
-        }
-        set_claim_aside(state, n)?;
-        let mut more = Map::new();
-        more.insert("why".into(), json!(left.why));
-        if let Some(o) = opening {
-            more.insert("opening".into(), json!(o.open));
-        }
-        if let Some(err) = left.error {
-            more.insert("error".into(), json!(err));
-        }
-        super::event_with(state, n, "left", t.clock.epoch(), None, more)?;
-        eprintln!(
-            "lt: {} left the queue unrun ({}): held for the next opening",
-            e.tag(),
-            left.why
-        );
+        left_unrun(c, state, e, &left, opening, t.clock.epoch())?;
         return Ok(code);
     }
     let mut more = Map::new();
@@ -361,6 +341,40 @@ fn start_claimed(
     super::event_with(state, n, "ended", t.clock.epoch(), None, more)?;
     test_point("ended");
     Ok(code)
+}
+
+/// A run that left without its command running, as its history keeps it: for good where its
+/// directory now leads outside (its `left` line is the timer's, written as it left); else held
+/// again, its claim set aside, with the opening it left in where a drain started it.
+fn left_unrun(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+    left: &Leave,
+    opening: Option<Opening>,
+    now: f64,
+) -> Result<()> {
+    if left.why == "outside" {
+        let why = leave_for_good(c, state, e, "outside", false)?;
+        eprintln!("lt: {why}: not run");
+        return Ok(());
+    }
+    set_claim_aside(state, e.run.id)?;
+    let mut more = Map::new();
+    more.insert("why".into(), json!(left.why));
+    if let Some(o) = opening {
+        more.insert("opening".into(), json!(o.open));
+    }
+    if let Some(err) = &left.error {
+        more.insert("error".into(), json!(err));
+    }
+    super::event_with(state, e.run.id, "left", now, None, more)?;
+    eprintln!(
+        "lt: {} left the queue unrun ({}): held for the next opening",
+        e.tag(),
+        left.why
+    );
+    Ok(())
 }
 
 /// The starter's last word, asked as the run's turn comes, just before its command starts: a
