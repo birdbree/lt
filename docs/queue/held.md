@@ -102,7 +102,7 @@ when a run would start. `show` and `cancel` still work, so what is held can be c
 project's file that turns it back on where yours turned it off waits for `lt allow`, as does
 one that changes a window your own file set; a window of its own applies at once.
 
-**A later lt's runs are left alone.** A held run written by a later lt in a later form, or one
+**A later lt's runs are left alone.** A held run written by a later lt in a later version of `run.json`'s format, or one
 whose history holds an event this lt does not know (a later lt's `started`), is listed by
 `held` and shown by `show`, and never planned, cancelled or stamped by this one. A directory
 with no `run.json` (its writer stopped half way) is named by `held` and passed over.

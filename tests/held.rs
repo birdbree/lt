@@ -335,7 +335,7 @@ mod held {
         hold();
         let dir = p.state_dir().join("held").join("2");
         let run = read("2");
-        assert_eq!(run["form"], 1, "{run}");
+        assert_eq!(run["version"], 1, "{run}");
         assert_eq!(run["env"]["LT_HELD_SET"], "kept value", "{run}");
         assert!(
             run["env"]["LT_HELD_UNSET"].is_null() && run["env"].get("LT_HELD_UNSET").is_some(),
@@ -479,7 +479,7 @@ mod held {
         assert!(!o.stderr.contains("lt allow"), "{}", o.stderr);
     }
 
-    /// The form guards this lt's own readers: a run of a later form, and one with an event this
+    /// The version of `run.json`'s format guards this lt's own readers: a run of a later version, and one with an event this
     /// lt does not know, are listed and shown, and never planned, cancelled or stamped.
     #[test]
     fn a_later_form_or_an_unknown_event_is_left_alone() {
@@ -492,14 +492,14 @@ mod held {
         let mut text = std::fs::read_to_string(&ev).unwrap();
         text.push_str("{\"event\":\"started\",\"t\":1930384900.0}\n");
         std::fs::write(&ev, text).unwrap();
-        // #3 held by a later lt, in a form with a field this one does not know.
+        // #3 held by a later lt, in a version with a field this one does not know.
         std::fs::create_dir(held.join("3")).unwrap();
         let mut run: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(held.join("1/run.json")).unwrap())
                 .unwrap();
-        run["form"] = 2.into();
+        run["version"] = 2.into();
         run["id"] = 3.into();
-        run["later"] = "a field of form 2".into();
+        run["later"] = "a field of version 2".into();
         std::fs::write(held.join("3/run.json"), run.to_string()).unwrap();
         std::fs::write(
             held.join("3/events.jsonl"),
@@ -514,13 +514,13 @@ mod held {
             "{o}"
         );
         assert!(
-            o.contains("#3: held by a later lt (form 2): this lt leaves it alone"),
+            o.contains("#3: held by a later lt (version 2): this lt leaves it alone"),
             "{o}"
         );
         assert!(p.ok(&["queue", "show", "2"]).contains("#2 ci: started"));
         assert!(
             p.ok(&["queue", "show", "3"])
-                .contains("#3 ci: held by a later lt (form 2)")
+                .contains("#3 ci: held by a later lt (version 2)")
         );
         assert!(
             p.fails(&["queue", "cancel", "2"])
@@ -528,7 +528,7 @@ mod held {
         );
         assert!(
             p.fails(&["queue", "cancel", "3"])
-                .contains("held by a later lt (form 2)")
+                .contains("held by a later lt (version 2)")
         );
         for n in ["2", "3"] {
             let o = p.run(&["stamp", "-"], Some(&format!("{{{{queue start #{n}}}}}")));

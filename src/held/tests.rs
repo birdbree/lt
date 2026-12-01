@@ -11,7 +11,7 @@ use crate::timer::Estimate;
 fn entry(id: u64, kind: &str) -> Entry {
     Entry {
         run: Held {
-            form: super::FORM,
+            version: super::VERSION,
             id,
             kind: kind.into(),
             argv: vec!["true".into()],

@@ -9,9 +9,9 @@
 //! two lines leaves a state the next reader reads whole. A directory whose `run.json` is not
 //! there yet (being written, or its writer stopped) is named and passed over.
 //!
-//! **A later lt's runs are left alone.** A `run.json` of a later form than [`FORM`], or a run
+//! **A later lt's runs are left alone.** A `run.json` of a later version than [`VERSION`], or a run
 //! with an event this lt does not know (a later lt's `started`, say), is listed and shown, and
-//! never planned, cancelled or stamped by this one: it cannot know what the later form means.
+//! never planned, cancelled or stamped by this one: it cannot know what the later version means.
 //!
 //! **Its number is taken without a lock:** the next after the highest there, by making its
 //! directory, which the system makes for one caller alone; the one refused tries the next.
@@ -38,14 +38,15 @@ use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::name::{Name, of};
 
-/// The form of `run.json` this lt writes: a later one adds to it under a higher number.
-pub const FORM: u32 = 1;
+/// The version of `run.json`'s format this lt writes: a later one adds to it under a higher
+/// number.
+pub const VERSION: u32 = 1;
 
 /// What to run, and why: `run.json`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Held {
-    /// Its form ([`FORM`]).
-    pub form: u32,
+    /// Its format's version ([`VERSION`]).
+    pub version: u32,
     pub id: u64,
     pub kind: String,
     pub argv: Vec<String>,
@@ -116,7 +117,7 @@ pub enum State {
     Cancelled,
     /// Its last event is one this lt does not know (a later lt's): left alone.
     Unknown(String),
-    /// Written by a later lt, in this form: left alone.
+    /// Written by a later lt, in this version of `run.json`'s format: left alone.
     Later(u32),
 }
 
@@ -127,7 +128,7 @@ impl State {
             State::Held => "held".into(),
             State::Cancelled => "cancelled".into(),
             State::Unknown(e) => e.clone(),
-            State::Later(form) => format!("held by a later lt (form {form})"),
+            State::Later(version) => format!("held by a later lt (version {version})"),
         }
     }
 
@@ -263,7 +264,7 @@ const UNDER: &str = "config.json";
 /// through a run's own `config`.
 #[derive(Serialize, Deserialize)]
 struct Under {
-    form: u32,
+    version: u32,
     config: Option<String>,
 }
 
@@ -314,14 +315,14 @@ pub fn hold_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
     let held = dir_in(state_dir);
     fsutil::make_dir(&held)?;
     let text = serde_json::to_vec(&Under {
-        form: FORM,
+        version: VERSION,
         config: config.map(String::from),
     })
     .map_err(|e| Error(e.to_string()))?;
     fsutil::write_by_rename_mode(&held.join(UNDER), &text, 0o600)
 }
 
-/// One held run, read. One of a later form is read as far as this lt can (what it shows), and
+/// One held run, read. One of a later version is read as far as this lt can (what it shows), and
 /// is [`State::Later`] whatever its events say.
 pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
     let dir = run_dir(&dir_in(state_dir), id)?;
@@ -331,13 +332,18 @@ pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
     let at = || dir.join("run.json").display().to_string();
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| Error(format!("{}: {e}", at())))?;
-    let form = value
-        .get("form")
+    let version = value
+        .get("version")
         .and_then(serde_json::Value::as_u64)
         .and_then(|f| u32::try_from(f).ok())
-        .ok_or_else(|| Error(format!("{}: no form this lt can read", at())))?;
-    let run: Held = if form > FORM {
-        later(&value, id, form)
+        .ok_or_else(|| {
+            Error(format!(
+                "{}: no version of its format this lt can read",
+                at()
+            ))
+        })?;
+    let run: Held = if version > VERSION {
+        later(&value, id, version)
     } else {
         serde_json::from_value(value).map_err(|e| Error(format!("{}: {e}", at())))?
     };
@@ -354,8 +360,8 @@ pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect();
     Ok(Some(Entry {
-        state: if form > FORM {
-            State::Later(form)
+        state: if version > VERSION {
+            State::Later(version)
         } else {
             state_of(&events)
         },
@@ -364,16 +370,16 @@ pub fn read(state_dir: &Path, id: u64) -> Result<Option<Entry>> {
     }))
 }
 
-/// A later form's run as far as this lt reads it: the words it knows, where they are as it
+/// A later version's run as far as this lt reads it: the words it knows, where they are as it
 /// knows them, else blank. Never run, planned or written by this lt; only shown.
-fn later(v: &serde_json::Value, id: u64, form: u32) -> Held {
+fn later(v: &serde_json::Value, id: u64, version: u32) -> Held {
     let text = |k: &str| {
         v.get(k)
             .and_then(serde_json::Value::as_str)
             .map(String::from)
     };
     Held {
-        form,
+        version,
         id: v
             .get("id")
             .and_then(serde_json::Value::as_u64)

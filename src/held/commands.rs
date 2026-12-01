@@ -77,7 +77,7 @@ fn shown_json(c: &Config, e: &Entry) -> serde_json::Value {
     let r = &e.run;
     let kept = |set: bool| if set { "kept" } else { "unset" };
     serde_json::json!({
-        "form": r.form,
+        "version": r.version,
         "id": r.id,
         "kind": r.kind,
         "argv": crate::timer::log::redact(&r.argv, &c.log.redact),
@@ -158,7 +158,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     let run = super::add(
         &state,
         Held {
-            form: super::FORM,
+            version: super::VERSION,
             id: 0,
             kind: h.kind.to_string(),
             argv: h.argv.to_vec(),
