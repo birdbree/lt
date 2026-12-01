@@ -549,6 +549,13 @@ pub const SHIMS: &[Rule] = &[
         "gives a shim's runs the usual priority where a farther level puts them in the background",
     )
     .within("shims.*"),
+    rule(
+        "shims.*.defer",
+        Is(Lit::Bool(false)),
+        "runs its calls now where a farther level's class defers them to a window",
+    )
+    .default(|| Lit::Bool(true))
+    .within("shims.*"),
     rule("shims.*.tty_only", Is(Lit::Bool(true)), UNTIMED)
         .default(|| Lit::Bool(false))
         .within("shims.*"),

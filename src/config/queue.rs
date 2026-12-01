@@ -368,5 +368,6 @@ pub(super) fn class_of(
         auto,
         max_slowdown: c.max_slowdown,
         background: c.background.unwrap_or(false),
+        defer: c.defer.clone(),
     })
 }

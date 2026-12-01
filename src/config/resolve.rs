@@ -30,6 +30,8 @@ pub enum How {
         ask: Ask,
         /// `--background` or `--no-background`.
         background: Option<bool>,
+        /// `--now`: its class's `defer` not applied.
+        now: bool,
         stamp: bool,
         command: Vec<String>,
     },
@@ -357,9 +359,11 @@ pub fn report(how: How, origin: bool) -> Result<Report> {
             units,
             ask,
             background,
+            now,
             stamp,
             command,
         } => {
+            let _ = now;
             r.command = typed;
             if let Some(k) = &kind {
                 crate::timer::kind_ok(k)?;
