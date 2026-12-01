@@ -87,7 +87,9 @@ fn a_defer_naming_no_window_or_under_another_queue_is_refused() {
     .unwrap();
     let e = p.fails(&["now"]);
     assert!(
-        e.contains("[queue.classes.heavy]") && e.contains("defer = \"nowhere\"") && e.contains("no window"),
+        e.contains("[queue.classes.heavy]")
+            && e.contains("defer = \"nowhere\"")
+            && e.contains("no window"),
         "{e}"
     );
     let p = Project::new(Some(&format!(

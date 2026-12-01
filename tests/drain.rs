@@ -3554,7 +3554,15 @@ fn a_run_of_a_deferring_class_before_its_window_is_held_and_exits_77() {
     let o = at(
         &p,
         common::NOW,
-        &["run", "ci", "--quiet", "--", "sh", "-c", "echo ran >> trace"],
+        &[
+            "run",
+            "ci",
+            "--quiet",
+            "--",
+            "sh",
+            "-c",
+            "echo ran >> trace",
+        ],
     );
     assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
     assert!(o.stdout.is_empty(), "{}", o.stdout);
@@ -3590,7 +3598,10 @@ fn a_run_of_a_deferring_class_before_its_window_is_held_and_exits_77() {
         &["run", "ci", "--for", "the nightly ci", "--", "true"],
     );
     assert_eq!(o.code, 77, "{}", o.stderr);
-    assert!(p.ok(&["queue", "show", "2"]).contains("for: the nightly ci"));
+    assert!(
+        p.ok(&["queue", "show", "2"])
+            .contains("for: the nightly ci")
+    );
 }
 
 /// Inside its window a deferring class's run goes at once, through the queue; `--now` runs one
@@ -3598,7 +3609,11 @@ fn a_run_of_a_deferring_class_before_its_window_is_held_and_exits_77() {
 #[test]
 fn inside_the_window_or_with_now_a_deferring_class_runs_at_once() {
     let p = project(DEFER);
-    let o = at(&p, IN_NIGHT, &["run", "ci", "--", "sh", "-c", "echo inside >> trace"]);
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["run", "ci", "--", "sh", "-c", "echo inside >> trace"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     let o = at(
         &p,
@@ -3608,7 +3623,13 @@ fn inside_the_window_or_with_now_a_deferring_class_runs_at_once() {
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&p), ["inside", "now"]);
     assert!(!p.state_dir().join("held/1").exists(), "something was held");
-    let lines = p.lines("runs");
+    // The runs made here (the record's made-up runs have no call).
+    let lines: Vec<_> = p
+        .lines("runs")
+        .into_iter()
+        .filter(|l| !l["sig"].is_null())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(
         lines.iter().all(|l| l["class"] == "heavy"),
         "classed as before: {lines:?}"
@@ -3686,7 +3707,10 @@ fn a_held_runs_start_and_what_it_calls_are_never_deferred() {
     let o = at(&p, common::NOW, &["run", "--held-run", "1"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&p), ["outer", "tool"]);
-    assert!(!p.state_dir().join("held/2").exists(), "the shim's call was held");
+    assert!(
+        !p.state_dir().join("held/2").exists(),
+        "the shim's call was held"
+    );
     let run = p
         .lines("runs")
         .into_iter()
@@ -3716,14 +3740,23 @@ fn a_held_runs_start_and_what_it_calls_are_never_deferred() {
 /// command as any run with no kind.
 #[test]
 fn a_run_with_no_kind_is_deferred_and_drained_without_one() {
-    let p = project(&DEFER.replace("kinds = [\"ci\"]", "calls = [\"tool\"]"));
+    // Kept however short (a run with no kind is kept from `min_seconds` up).
+    let p = project(&format!(
+        "{}[timer]\nmin_seconds = 0\n",
+        DEFER.replace("kinds = [\"ci\"]", "calls = [\"tool\"]")
+    ));
     let bin = common::programs(&p.path().join("tools"), &[("tool", "echo tool >> trace")]);
     let path = format!(
         "{}:{}",
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let o = finish(spawn_with(&p, common::NOW, &["run", "--", "tool"], &[("PATH", &path)]));
+    let o = finish(spawn_with(
+        &p,
+        common::NOW,
+        &["run", "--", "tool"],
+        &[("PATH", &path)],
+    ));
     assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
     let v: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap(),
@@ -3754,7 +3787,16 @@ fn a_deferred_run_keeps_its_units_note_and_the_class_it_named() {
         &p,
         common::NOW,
         &[
-            "run", "other", "--queue=heavy", "--units", "16", "--note", "sixteen", "--", "sh", "-c",
+            "run",
+            "other",
+            "--queue=heavy",
+            "--units",
+            "16",
+            "--note",
+            "sixteen",
+            "--",
+            "sh",
+            "-c",
             "echo x >> trace",
         ],
     );
@@ -3785,12 +3827,24 @@ fn notes_required_do_not_refuse_a_deferral() {
 #[test]
 fn with_held_runs_off_a_deferring_class_runs_and_says_so_once() {
     let p = project(&format!("{DEFER}[queue.held]\nenabled = false\n"));
-    let o = at(&p, common::NOW, &["run", "ci", "--", "sh", "-c", "echo a >> trace"]);
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo a >> trace"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
-    let o = at(&p, common::NOW, &["run", "ci", "--", "sh", "-c", "echo b >> trace"]);
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo b >> trace"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    assert!(!o.stderr.contains("enabled = false"), "said again: {}", o.stderr);
+    assert!(
+        !o.stderr.contains("enabled = false"),
+        "said again: {}",
+        o.stderr
+    );
     assert_eq!(trace(&p), ["a", "b"]);
 }
 
@@ -3802,7 +3856,11 @@ fn a_defer_or_a_window_from_a_file_not_allowed_defers_nothing() {
     for _ in 0..5 {
         p.made_up(MadeUp::kind("ci", 1.0));
     }
-    let o = at(&p, common::NOW, &["run", "ci", "--", "sh", "-c", "echo a >> trace"]);
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo a >> trace"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&p), ["a"]);
     let q = Project::new(Some(
@@ -3818,7 +3876,11 @@ fn a_defer_or_a_window_from_a_file_not_allowed_defers_nothing() {
         "[queue]\nenabled = true\n[queue.classes.heavy]\nkinds = [\"ci\"]\ndefer = \"night\"\n",
     )
     .unwrap();
-    let o = at(&q, common::NOW, &["run", "ci", "--", "sh", "-c", "echo b >> trace"]);
+    let o = at(
+        &q,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo b >> trace"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&q), ["b"]);
     assert!(
@@ -3845,7 +3907,7 @@ fn a_deferral_that_cannot_be_held_runs_nothing_and_names_now() {
     );
     assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
     assert!(o.stderr.contains("--now"), "{}", o.stderr);
-    assert!(trace(&p).is_empty());
+    assert!(trace(&p).is_empty(), "it ran: {:?}", trace(&p));
     assert!(!p.state_dir().join("held/1/run.json").exists());
 }
 
@@ -3853,7 +3915,11 @@ fn a_deferral_that_cannot_be_held_runs_nothing_and_names_now() {
 #[test]
 fn config_for_says_whether_a_run_would_be_deferred() {
     let p = project(DEFER);
-    let o = at(&p, common::NOW, &["config", "--for", "--", "lt", "run", "ci", "--", "true"]);
+    let o = at(
+        &p,
+        common::NOW,
+        &["config", "--for", "--", "lt", "run", "ci", "--", "true"],
+    );
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert!(
         o.stdout.contains("defer") && o.stdout.contains("would be held"),
@@ -3863,15 +3929,27 @@ fn config_for_says_whether_a_run_would_be_deferred() {
     let o = at(
         &p,
         common::NOW,
-        &["config", "--for", "--", "lt", "run", "ci", "--now", "--", "true"],
+        &[
+            "config", "--for", "--", "lt", "run", "ci", "--now", "--", "true",
+        ],
     );
-    assert!(o.stdout.contains("not applied") && o.stdout.contains("--now"), "{}", o.stdout);
-    let o = at(&p, IN_NIGHT, &["config", "--for", "--", "lt", "run", "ci", "--", "true"]);
+    assert!(
+        o.stdout.contains("not applied") && o.stdout.contains("--now"),
+        "{}",
+        o.stdout
+    );
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["config", "--for", "--", "lt", "run", "ci", "--", "true"],
+    );
     assert!(o.stdout.contains("inside the window"), "{}", o.stdout);
     let o = at(
         &p,
         common::NOW,
-        &["config", "--for", "--json", "--", "lt", "run", "ci", "--", "true"],
+        &[
+            "config", "--for", "--json", "--", "lt", "run", "ci", "--", "true",
+        ],
     );
     let v: serde_json::Value = serde_json::from_str(o.stdout.trim()).unwrap();
     assert_eq!(v["queue"]["defer"]["window"], "night", "{v}");
