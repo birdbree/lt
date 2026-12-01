@@ -27,12 +27,29 @@ const PAST_UNTIL: &str = "2031-03-05T09:00:00Z";
 /// Inside the next night.
 const NEXT_NIGHT: &str = "2031-03-06T00:10:00Z";
 
+/// A project with its file allowed (a drain starts runs only by a window the user's own
+/// levels or an allowed file set) and five runs of `ci` in its record.
 fn project(config: &str) -> Project {
     let p = Project::new(Some(config));
     for _ in 0..5 {
         p.made_up(MadeUp::kind("ci", 1.0));
     }
+    p.ok(&["allow", "--yes"]);
     p
+}
+
+/// `lt` in the directory `dir` of the project at the moment `now`, waited on.
+fn at_in(p: &Project, dir: &std::path::Path, now: &str, args: &[&str]) -> Out {
+    finish(
+        p.command(args)
+            .current_dir(dir)
+            .env("LINEAR_TIME_TEST_NOW", now)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
 }
 
 /// `lt` with these arguments at the moment `now` (the faked clock), waited on (two minutes at
@@ -606,16 +623,11 @@ fn a_drain_under_another_configuration_is_refused() {
 
 /// What the drain trusts: a project file allowed and changed since is no
 /// agreement to drain under: `drain` refuses, naming it and `lt allow`, and starts nothing;
-/// once allowed again, it drains. A file never allowed is read as at any use.
+/// once allowed again, it drains.
 #[test]
 fn a_file_changed_since_it_was_allowed_stops_the_drain() {
     let p = project(NIGHT);
-    hold(&p, "x", &traced("x"));
-    // Never allowed: drained, as at any use.
-    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
-    assert_eq!(o.code, 0, "{}", o.stderr);
     hold(&p, "y", &traced("y"));
-    p.ok(&["allow", "--yes"]);
     let file = p.path().join("linear-time.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}# changed after it was allowed\n")).unwrap();
@@ -1003,7 +1015,9 @@ fn a_held_run_that_leaves_the_queue_unrun_stays_held() {
     let waiter = spawn(&p, IN_NIGHT, &["run", "--queue", "--held-run", "1"]);
     let pid = waiter.id().to_string();
     until("the waiter taken out", || {
-        at(&p, IN_NIGHT, &["queue", "leave", "--pid", &pid]).code == 0
+        at(&p, IN_NIGHT, &["queue", "leave", "--pid", &pid])
+            .stdout
+            .contains("1 waiting ticket(s) taken out")
     });
     let o = finish(waiter);
     assert_eq!(o.code, 79, "{}", o.stderr);
@@ -1365,4 +1379,77 @@ fn two_starters_let_go_together_run_it_once() {
             .count();
         assert_eq!(ran, 1, "round {round}");
     }
+}
+
+/// A window set by a project's file never allowed starts nothing by a drain (a rule by use: it
+/// only made runs wait until a drain starts them by it): `hold` and `held` say a drain will
+/// refuse it, and why; the drain refuses it naming the file and `lt allow`; once allowed, it
+/// drains.
+#[test]
+fn a_window_a_file_not_allowed_sets_is_refused_by_the_drain() {
+    let p = Project::new(Some(NIGHT));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(
+        &[
+            "queue",
+            "hold",
+            "--for",
+            "x",
+            "ci",
+            "--",
+            "sh",
+            "-c",
+            &traced("x"),
+        ],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("the window night is set or changed by")
+            && o.stderr.contains(&file)
+            && o.stderr.contains("lt allow"),
+        "{}",
+        o.stderr
+    );
+    let held = p.ok(&["queue", "held"]);
+    assert!(held.contains("a drain starts no run by it"), "{held}");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains(&file) && o.stderr.contains("lt allow"),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(trace(&p), Vec::<String>::new());
+    let o = at(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
+    assert_ne!(o.code, 0);
+    assert_eq!(trace(&p), Vec::<String>::new());
+    p.ok(&["allow", "--yes"]);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+}
+
+/// A directory's own file is a project's file too: a window it changes, never allowed, is
+/// refused by a drain run there, naming that file.
+#[test]
+fn a_window_a_directorys_file_changes_is_refused_by_the_drain() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(
+        sub.join("linear-time.toml"),
+        "[queue.windows.night]\nat_once = 3\n",
+    )
+    .unwrap();
+    let o = at_in(&p, &sub, IN_NIGHT, &["queue", "drain"]);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr
+            .contains(&sub.join("linear-time.toml").display().to_string()),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(trace(&p), Vec::<String>::new());
 }
