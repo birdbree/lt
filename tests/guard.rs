@@ -355,6 +355,12 @@ const LET_BY: &[(&str, &str, usize, &str)] = &[
         "a configured path, resolved against the file's directory",
     ),
     (
+        "held/drain.rs",
+        "format!(\"{file}.ready\")",
+        1,
+        "a test's pause point says it is there beside the file the test named, in a debug build alone",
+    ),
+    (
         "config/queue.rs",
         "root.join(p)",
         2,

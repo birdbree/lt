@@ -303,31 +303,16 @@ fn start_claimed(
         .and_then(|_| t.config.queue.windows.get(&run.window))
         .and_then(|w| w.opening(&t.clock, now))
         .filter(|o| o.open <= now);
-    let (clock, at, n) = (t.clock.clone(), state.to_path_buf(), run.id);
-    let (who, going) = (by_words(by), Rc::clone(began));
-    t.starter.before = Some(Box::new(move || {
-        if opening.is_some_and(|o| clock.epoch() > o.until) {
-            return Some(Leave::again("until"));
-        }
-        if !stands_inside(&real_root) {
-            return Some(Leave {
-                why: "outside",
-                code: 2,
-                error: None,
-            });
-        }
-        let mut more = Map::new();
-        more.insert("pid".into(), json!(std::process::id()));
-        if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {
-            return Some(Leave {
-                why: FAILED,
-                code: 1,
-                error: Some(err.to_string()),
-            });
-        }
-        going.set(true);
-        None
-    }));
+    let n = run.id;
+    t.starter.before = Some(last_word(
+        &t.clock,
+        state,
+        n,
+        by,
+        opening.map(|o| o.until),
+        real_root,
+        Rc::clone(began),
+    ));
     let (clock, at) = (t.clock.clone(), state.to_path_buf());
     t.starter.group = Some(Box::new(move |pgid, pgid_start| {
         let mut more = Map::new();
@@ -376,6 +361,45 @@ fn start_claimed(
     super::event_with(state, n, "ended", t.clock.epoch(), None, more)?;
     test_point("ended");
     Ok(code)
+}
+
+/// The starter's last word, asked as the run's turn comes, just before its command starts: a
+/// drain's run whose window's `until` has passed leaves unrun (held for the next opening); one
+/// whose directory now resolves outside the checkout leaves for good; else `running` is written
+/// (and `began` set, so a failure after it is not said to be before the command).
+fn last_word(
+    clock: &Clock,
+    state: &Path,
+    n: u64,
+    by: &str,
+    until: Option<f64>,
+    real_root: PathBuf,
+    began: Rc<Cell<bool>>,
+) -> crate::timer::LastWord {
+    let (clock, at, who) = (clock.clone(), state.to_path_buf(), by_words(by));
+    Box::new(move || {
+        if until.is_some_and(|u| clock.epoch() > u) {
+            return Some(Leave::again("until"));
+        }
+        if !stands_inside(&real_root) {
+            return Some(Leave {
+                why: "outside",
+                code: 2,
+                error: None,
+            });
+        }
+        let mut more = Map::new();
+        more.insert("pid".into(), json!(std::process::id()));
+        if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {
+            return Some(Leave {
+                why: FAILED,
+                code: 1,
+                error: Some(err.to_string()),
+            });
+        }
+        began.set(true);
+        None
+    })
 }
 
 /// Whether the working directory, as the system resolves it, lies under the root's own
