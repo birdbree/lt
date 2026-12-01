@@ -78,6 +78,10 @@ keeps are what a version number promises.
 
 ### Fixed
 
+- A process that had exited, and whose parent had not yet reaped it, was taken for one still
+  running wherever lt asks whether a process lives (a run in flight, a waiter in the queue, a
+  held run's starter, the leader of a run's process group) until its parent reaped it, which a
+  shell does only at its next prompt. It is now taken for ended, on Linux and macOS alike.
 - `docs/configuration.md` said a `[queues.NAME]` table takes `[queue]`'s groups too; it never
   did (lt refuses groups there and always has). The page now says that groups, windows and
   held runs are `[queue]`'s alone.
