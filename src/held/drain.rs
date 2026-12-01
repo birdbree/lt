@@ -173,6 +173,7 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     }
     let n = super::id_of(id)?;
     let state = crate::state::ensure(&c.root)?;
+    super::start_under(&state, super::config_here().as_deref())?;
     let by = by.unwrap_or("hand").to_string();
     test_point("claim");
     let e = claim(&c, &state, n, &by)?;
@@ -273,10 +274,17 @@ fn start_claimed(
     // lt's own variables as the run had them, given once and never set in the process's
     // environment; the checkout's own configuration read for its root under them, never one
     // found from the run's directory.
+    // The configuration as recorded beside the runs (a whole path, as checked above), so a
+    // relative name held from another directory reads the same file.
+    let under = super::held_under(state).unwrap_or_else(|| run.config.clone());
     crate::own_vars_as(
         super::env_for(run, None)
             .into_iter()
             .filter(|(k, _)| k.starts_with("LINEAR_TIME_"))
+            .map(|(k, v)| match k.as_str() {
+                "LINEAR_TIME_CONFIG" => (k, under.clone()),
+                _ => (k, v),
+            })
             .collect(),
     );
     let conf = crate::config::load_at(&c.root, true)?;
@@ -306,13 +314,19 @@ fn start_claimed(
     );
     t.held = held;
     t.starter.env = super::env_for(run, Some(&state.join("shims")));
-    // A drain's run starts inside its window's opening, or not at all: `until` is read again at
-    // its turn, however long it waited in the queue. One started by hand starts when asked.
+    // A drain's run starts inside the opening it was claimed in, or not at all: `until` is read
+    // again at its turn, however long it waited in the queue (and the opening is the one going
+    // at its claim, or the last one before it where its claim came late). One started by hand
+    // starts when asked.
+    let claimed_at = claim_of(state, run.id).map_or(now, |cl| cl.t);
     let opening = by
         .strip_prefix("drain:")
         .and_then(|_| t.config.queue.windows.get(&run.window))
-        .and_then(|w| w.opening(&t.clock, now))
-        .filter(|o| o.open <= now);
+        .and_then(|w| {
+            w.opening(&t.clock, claimed_at)
+                .filter(|o| o.open <= claimed_at)
+                .or_else(|| passed(w, &t.clock, claimed_at))
+        });
     let n = run.id;
     t.starter.before = Some(last_word(
         &t.clock,

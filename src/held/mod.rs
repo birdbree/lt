@@ -439,12 +439,23 @@ pub fn not_allowed_words(window: &str, file: &Path) -> String {
 /// A drain under `config` refused where runs are still held under another: the windows of the
 /// configuration they were held under start them, and no other's.
 pub fn drain_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
+    started_under(state_dir, config, "this drain is", "drain them")
+}
+
+/// A start of a held run (`lt run --held-run N`, by hand or by a drain) under `config` refused
+/// where runs are still held under another, as a drain is: it would read another
+/// configuration, and trust its file as named.
+pub fn start_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
+    started_under(state_dir, config, "this start is", "start them")
+}
+
+fn started_under(state_dir: &Path, config: Option<&str>, this: &str, what: &str) -> Result<()> {
     if still_held(state_dir) > 0
         && let Some(was) = held_under(state_dir)
         && was.as_deref() != config
     {
         return Err(Error(format!(
-            "this checkout's runs were held under {}, and this drain is under {}: drain them under the same",
+            "this checkout's runs were held under {}, and {this} under {}: {what} under the same",
             says(was.as_deref()),
             says(config)
         )));

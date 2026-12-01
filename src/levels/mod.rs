@@ -801,7 +801,9 @@ pub fn read(start: &Path) -> Result<Merged> {
 
 fn read_levels(start: &Path, store: &TrustStore) -> Result<Merged> {
     let (project, dirs) = walk(start)?;
-    let named = std::env::var_os(ENV_CONFIG).is_some_and(|v| !v.is_empty());
+    // Named as the run had it, where a held run's starter gave lt's own variables: never by
+    // the starter's own, which would trust a file the run did not name.
+    let named = crate::own_var(ENV_CONFIG).is_some();
     let root = project
         .as_ref()
         .and_then(|p| p.parent())
