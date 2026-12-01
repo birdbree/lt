@@ -62,6 +62,18 @@ pub(super) struct HeldT {
     pub(super) notes_template: Option<String>,
 }
 
+impl HeldT {
+    /// Whether any key of it is set (a named queue sets none).
+    pub(super) fn is_set(&self) -> bool {
+        self.enabled.is_some()
+            || self.env.is_some()
+            || self.max_retries.is_some()
+            || self.notes.is_some()
+            || self.notes_headings.is_some()
+            || self.notes_template.is_some()
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
 pub(super) struct GroupT {

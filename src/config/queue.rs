@@ -23,14 +23,7 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: a queue's name is letters, digits, - and _, and not \"default\" ([queue] is)"
             );
         }
-        if !n.windows.is_empty()
-            || n.held.enabled.is_some()
-            || n.held.env.is_some()
-            || n.held.max_retries.is_some()
-            || n.held.notes.is_some()
-            || n.held.notes_headings.is_some()
-            || n.held.notes_template.is_some()
-        {
+        if !n.windows.is_empty() || n.held.is_set() {
             bail!(
                 "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
             );

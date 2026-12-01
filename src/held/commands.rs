@@ -92,6 +92,7 @@ fn shown_json(c: &Config, e: &Entry) -> serde_json::Value {
         "path": kept(r.path.is_some()),
         "config": kept(r.config.is_some()),
         "env": r.env.iter().map(|(k, v)| (k.clone(), kept(v.is_some()))).collect::<std::collections::BTreeMap<_, _>>(),
+        "notes_sha": r.notes_sha,
         "state": e.state,
         "events": e.events.iter().map(|ev| serde_json::json!({
             "event": ev.event, "t": ev.t, "by": ev.by.as_deref().map(|b| words(c, b)),
@@ -111,8 +112,19 @@ pub struct Hold<'a> {
 }
 
 /// `lt queue notes N` (a held run's notes, whole) or `--template` (the project's template).
-pub fn cmd_notes(_c: &Config, _id: Option<&str>, _template: bool) -> Result<()> {
-    bail!("notes are not kept yet")
+pub fn cmd_notes(c: &Config, id: Option<&str>, template: bool) -> Result<()> {
+    let text = if template {
+        super::notes::template(c)?
+    } else {
+        let Some(id) = id else {
+            bail!("give the run's number (`lt queue notes 3`), or --template");
+        };
+        let e = entry(c, id)?;
+        super::notes::kept(&c.state_dir, e.run.id)?
+            .ok_or_else(|| Error(format!("{} has no notes: it was held with none", e.tag())))?
+    };
+    print!("{text}");
+    Ok(())
 }
 
 /// `lt queue hold`: the run held, its number said, and the window's plan.
@@ -125,6 +137,8 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         bail!("--for says what the run is for, for whoever reads it later: it is needed");
     }
     let w = window(c, h.window)?;
+    let notes = h.notes.map(super::notes::read_given).transpose()?;
+    super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
     let cwd = std::env::current_dir().map_err(|e| Error(format!("the working directory: {e}")))?;
     let root = crate::state::real_root(&c.root);
@@ -180,8 +194,10 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             path: var("PATH")?,
             config,
             env,
+            notes_sha: notes.as_ref().map(|n| n.sha.clone()),
         },
         h.asker,
+        notes.as_ref().map(|n| n.text.as_str()),
     )?;
     drop(lock);
     // A project's `env` not yet allowed kept nothing: said each time, or the run starts hours
@@ -364,6 +380,13 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     }))
     .collect();
     println!("  environment kept: {}", kept.join(", "));
+    if let Some(n) = super::notes::kept(&c.state_dir, r.id)? {
+        println!(
+            "  notes: {} (`lt queue notes {}`)",
+            super::notes::summary(&n),
+            r.id
+        );
+    }
     if e.state == State::SetAside {
         let by = e
             .events
