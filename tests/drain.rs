@@ -1079,47 +1079,35 @@ fn a_drain_that_reaches_until_keeps_each_run_left() {
 
 /// A starter that fails after its claim and before the command starts says so itself (`left`,
 /// `why: "failed"`, with the error), sets its claim aside, and the run stays held for the
-/// next start: never "lost".
+/// next start: never "lost". (The failure is a test's, at the step that enters its directory.)
 #[test]
 fn a_starter_that_fails_after_its_claim_says_so_and_the_run_stays_held() {
     let p = project(NIGHT);
-    let alt = p.path().join("alt.toml");
-    std::fs::write(&alt, format!("root = true\n{NIGHT}")).unwrap();
-    let alt_s = alt.display().to_string();
-    let mut c = p.command(&[
-        "queue",
-        "hold",
-        "--for",
-        "x",
-        "ci",
-        "--",
-        "sh",
-        "-c",
-        &traced("x"),
-    ]);
-    c.env("LINEAR_TIME_CONFIG", &alt_s);
-    assert!(c.status().unwrap().success());
-    // The configuration it was held under is broken now: its starter cannot read it.
-    std::fs::write(&alt, "root = true\n[queue.windows.night\n").unwrap();
-    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    hold(&p, "x", &traced("x"));
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_FAIL", "enter")],
+    ));
     assert_ne!(o.code, 0, "{}", o.stdout);
     let last = last_event(&p, 1);
     assert_eq!(last["event"], "left", "{last}");
     assert_eq!(last["why"], "failed", "{last}");
-    assert!(last["error"].is_string(), "{last}");
-    assert!(!claim(&p, 1).exists(), "its claim set aside");
-    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
-    // Mended, the next start runs it, once.
-    std::fs::write(&alt, format!("root = true\n{NIGHT}")).unwrap();
-    let o = finish(
-        p.command(&["queue", "drain"])
-            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
-            .env("LINEAR_TIME_CONFIG", &alt_s)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
+    assert!(
+        last["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("a test's failure at enter")),
+        "{last}"
     );
+    assert!(!claim(&p, 1).exists(), "its claim set aside");
+    assert!(
+        p.state_dir().join("held/1/claims/1.json").is_file(),
+        "kept aside"
+    );
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: held"));
+    // The next start runs it, once.
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&p), ["x began", "x ended"]);
     assert!(!o.stdout.contains("lost"), "{}", o.stdout);

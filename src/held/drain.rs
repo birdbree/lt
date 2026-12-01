@@ -142,20 +142,24 @@ fn by_words(by: &str) -> String {
 /// `LT_TEST_HELD_PAUSE=<point>:<file>` makes `<file>.ready` and waits there (a minute at most)
 /// until `<file>` is made, so a test can change the world between two steps. The points:
 /// `claim` (before the lock), `read` (under it, the state read and the claim not yet taken),
-/// `claimed`, `enter` (the directory judged, not yet entered), `ended`.
-fn test_point(point: &str) {
+/// `claimed`, `enter` (the directory judged, not yet entered), `ended`. And
+/// `LT_TEST_HELD_FAIL=<point>` makes the step there fail, as an error of the system's would.
+fn test_point(point: &str) -> Result<()> {
+    if crate::test_var("LT_TEST_HELD_FAIL").is_some_and(|v| v == point) {
+        bail!("a test's failure at {point}");
+    }
     if crate::test_var("LT_TEST_HELD_STOP").is_some_and(|v| v == point) {
         std::process::exit(9);
     }
     let Some(v) = crate::test_var("LT_TEST_HELD_PAUSE") else {
-        return;
+        return Ok(());
     };
     let v = v.to_string_lossy().into_owned();
     let Some((at, file)) = v.split_once(':') else {
-        return;
+        return Ok(());
     };
     if at != point {
-        return;
+        return Ok(());
     }
     // write: a test's own file, named by the test, in a debug build alone
     let _ = std::fs::write(format!("{file}.ready"), "");
@@ -163,6 +167,7 @@ fn test_point(point: &str) {
     while !std::fs::exists(file).unwrap_or(false) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
+    Ok(())
 }
 
 /// `lt run --held-run N [--held-by drain:W]`: the held run started, by its claim; its exit.
@@ -175,9 +180,9 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     let state = crate::state::ensure(&c.root)?;
     super::start_under(&state, super::config_here().as_deref())?;
     let by = by.unwrap_or("hand").to_string();
-    test_point("claim");
+    test_point("claim")?;
     let e = claim(&c, &state, n, &by)?;
-    test_point("claimed");
+    test_point("claimed")?;
     // Claimed: whatever stops the start before its command runs is said in the run's history,
     // and the run is held again (or left, where it can never run where it was held).
     let began = Rc::new(Cell::new(false));
@@ -221,7 +226,7 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<Entry> {
         );
     }
     // Between the state read and the claim taken: the lock is what keeps a cancel out of here.
-    test_point("read");
+    test_point("read")?;
     let me = std::process::id();
     let mine = Claim {
         pid: me,
@@ -270,7 +275,7 @@ fn start_claimed(
             return Ok(2);
         }
     };
-    test_point("enter");
+    test_point("enter")?;
     // lt's own variables as the run had them, given once and never set in the process's
     // environment; the checkout's own configuration read for its root under them, never one
     // found from the run's directory.
@@ -363,7 +368,7 @@ fn start_claimed(
         json!((began_at.elapsed().as_secs_f64() / 60.0 * 1000.0).round() / 1000.0),
     );
     super::event_with(state, n, "ended", t.clock.epoch(), None, more)?;
-    test_point("ended");
+    test_point("ended")?;
     Ok(code)
 }
 
