@@ -21,6 +21,13 @@ fn project(extra: &str) -> Project {
     Project::new(Some(&format!("[time]\nzone = \"UTC\"\n{QUEUE}{extra}")))
 }
 
+/// As `project`, its file allowed: a project's classes apply only once it is.
+fn allowed(extra: &str) -> Project {
+    let p = project(extra);
+    p.ok(&["allow", "--yes"]);
+    p
+}
+
 fn queue_dir(p: &Project, name: Option<&str>) -> PathBuf {
     let base = p.path().join(".user-state/linear-time");
     name.map_or_else(|| base.join("queue"), |n| base.join("queues").join(n))
@@ -176,7 +183,7 @@ fn waiting(p: &Project, queue: Option<&str>) -> usize {
 
 #[test]
 fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "ran"], &[]);
     waiter.queued("the waiter's first word");
@@ -200,7 +207,7 @@ fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
 /// `--pid`), and a waiter taken out runs nothing and exits with its own status.
 #[test]
 fn leave_takes_out_the_callers_waiters_and_they_do_not_run() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     // This test starts the waiter and `lt queue leave` both: they share a parent.
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "B-RAN"], &[]);
@@ -239,7 +246,7 @@ fn leave_takes_out_the_callers_waiters_and_they_do_not_run() {
 /// and never goes on without the queue's lock: held by another, it fails and takes nothing.
 #[test]
 fn leave_takes_only_this_users_tickets_and_only_under_the_lock() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "E-RAN"], &[]);
     waiter.queued("the waiter's first word");
@@ -291,7 +298,7 @@ fn leave_takes_only_this_users_tickets_and_only_under_the_lock() {
 /// the group, which others may share.
 #[test]
 fn leave_by_group_reaches_a_waiter_started_from_another_shell() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     // Started by a shell of its own, so it shares no parent with `lt queue leave`.
     let lt = env!("CARGO_BIN_EXE_lt");
@@ -353,7 +360,7 @@ fn a_light_run_goes_beside_a_heavy_one_with_the_variable_set() {
 
 #[test]
 fn arrival_is_kept_within_a_class() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let first = start(
         &p,
@@ -389,7 +396,7 @@ fn a_dead_holder_is_passed_over() {
 
 #[test]
 fn max_wait_runs_or_fails_as_then_says() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let o = p.run(
         &[
@@ -505,7 +512,7 @@ fn a_runs_line_keeps_its_class_and_its_wait() {
 
 #[test]
 fn a_waiter_killed_holds_nothing() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let mut waiter = start(&p, &["run", "--queue", "ci", "--", "true"], &[]);
     waiter.queued("the waiter's first word");
@@ -560,6 +567,7 @@ fn the_flag_beats_the_classes_and_no_queue_exempts() {
         ),
     )
     .unwrap();
+    p.ok(&["allow", "--yes"]);
     let mut holder = hold(&p, None, "heavy", "checks");
     let o = p.run(&["run", "--max-wait", "0.2 s", "ci", "--", "true"], None);
     assert!(
@@ -677,7 +685,11 @@ fn a_group_in_a_queue_of_its_own_waits_on_its_own_alone() {
 
 #[test]
 fn what_lets_runs_go_sooner_waits_for_allow() {
-    let p = project("[queue.groups.night]\nexempt = true\n");
+    // The classes the user's own; the project's file sets only the group's `exempt`.
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.groups.night]\nexempt = true\n",
+    ));
+    users(&p, QUEUE);
     let held = p.ok(&["config", "files"]);
     assert!(held.contains("not allowed"), "{held}");
     let mut holder = hold(&p, None, "heavy", "checks");
@@ -704,6 +716,7 @@ fn the_load_is_waited_on_and_lt_queue_shows_it() {
             .replace("at_once = 1\n", "at_once = 1\nload_under = 1.0\n"),
     )
     .unwrap();
+    p.ok(&["allow", "--yes"]);
     let o = {
         let mut c = p.command(&["run", "--queue", "--max-wait", "0.2 s", "ci", "--", "true"]);
         c.env("LINEAR_TIME_FAKE_LOAD", "2.5");
@@ -947,15 +960,12 @@ fn auto_with_no_record_of_load_leaves_it_to_the_plain_rule() {
 
 #[test]
 fn a_class_policy_auto_is_a_grant_and_says_so() {
-    let p = project("");
+    // The classes the user's own; the project's file asks for `auto`, which waits for allow.
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.classes.heavy]\npolicy = \"auto\"\nmax_slowdown = 0.1\n",
+    ));
+    users(&p, QUEUE);
     let cfg = p.read("linear-time.toml");
-    p.write(
-        "linear-time.toml",
-        &cfg.replace(
-            "[queue.classes.light]",
-            "policy = \"auto\"\nmax_slowdown = 0.1\n[queue.classes.light]",
-        ),
-    );
     let c = p.ok(&["config"]);
     assert!(c.contains("policy plain"), "held back until allowed: {c}");
     p.ok(&["allow", "--yes"]);
@@ -963,10 +973,7 @@ fn a_class_policy_auto_is_a_grant_and_says_so() {
     assert!(c.contains("policy auto (max_slowdown 0.1)"), "{c}");
     p.write(
         "linear-time.toml",
-        &cfg.replace(
-            "[queue.classes.light]",
-            "policy = \"fast\"\n[queue.classes.light]",
-        ),
+        &cfg.replace("policy = \"auto\"", "policy = \"fast\""),
     );
     let e = p.fails(&["config"]);
     assert!(e.contains("policy is \"plain\" or \"auto\""), "{e}");
@@ -1017,6 +1024,7 @@ fn a_queue_placeholder_that_waits_on_the_load_cannot_say() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\n[queue.classes.heavy]\nkinds = [\"ci\"]\nload_under = 0.5\n",
     ));
+    p.ok(&["allow", "--yes"]);
     for _ in 0..3 {
         p.made_up(common::MadeUp::kind("ci", 30.0));
     }
@@ -1048,7 +1056,7 @@ fn a_queue_placeholder_that_waits_on_the_load_cannot_say() {
 /// a shim's: a misspelt class is a class of its own, one at a time.
 #[test]
 fn a_class_named_but_not_configured_is_said() {
-    let p = project("");
+    let p = allowed("");
     let o = p.run(&["run", "--queue=heavvy", "ci", "--", "true"], None);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stderr.contains("no class \"heavvy\""), "{}", o.stderr);
@@ -1228,7 +1236,7 @@ fn a_run_left_behind_frees_its_class_once_its_processes_end() {
 /// took it out (exit 79), `gave-up` where `max_wait` passed with `then = "fail"` (exit 75).
 #[test]
 fn a_run_that_leaves_without_running_keeps_a_left_line() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "L-RAN"], &[]);
     waiter.queued("the waiter's first word");

@@ -796,8 +796,30 @@ fn level(
         // What a file not yet allowed may not grant waits (`trust::CONFIG`, one table: what
         // each key does, compared with what is in force without the file).
         trust::hold(trust::CONFIG, &mut t, so_far, root, path, held);
+        drop_emptied_classes(&mut t);
     }
     Ok((t, lines))
+}
+
+/// The classes a file not allowed set, emptied by the rule that holds back every key of them,
+/// taken out: an empty class is still a class, and would be found by its name.
+fn drop_emptied_classes(t: &mut Table) {
+    let prune = |q: &mut Table| {
+        if let Some(cs) = q.get_mut("classes").and_then(Value::as_table_mut) {
+            cs.retain(|_, c| c.as_table().is_none_or(|c| !c.is_empty()));
+            if cs.is_empty() {
+                q.remove("classes");
+            }
+        }
+    };
+    if let Some(q) = t.get_mut("queue").and_then(Value::as_table_mut) {
+        prune(q);
+    }
+    if let Some(qs) = t.get_mut("queues").and_then(Value::as_table_mut) {
+        for q in qs.iter_mut().filter_map(|(_, q)| q.as_table_mut()) {
+            prune(q);
+        }
+    }
 }
 
 /// Every level for the working directory `start`, combined.

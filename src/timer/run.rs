@@ -76,6 +76,33 @@ impl Timer {
             }
             _ => None,
         };
+        // Classed without the classes of a project's file not allowed: said once, so a run no
+        // longer classed as it was (1.0 applied such a class where no farther level set one)
+        // says why at its first run, not only in `lt config`.
+        if waiting.is_some() {
+            let mut files: Vec<String> = vec![];
+            for h in self
+                .config
+                .levels
+                .held
+                .iter()
+                .filter(|h| h.why == crate::levels::trust::CLASSES)
+            {
+                let f = h.path.display().to_string();
+                if !files.contains(&f) {
+                    files.push(f);
+                }
+            }
+            if !files.is_empty() {
+                speak(
+                    false,
+                    &format!(
+                        "lt: the queue's classes in {} wait for `lt allow` (a project's file not allowed sets no class), so this run is classed without them",
+                        files.join(" and ")
+                    ),
+                );
+            }
+        }
         let held = std::mem::take(&mut self.held);
         let turn = match queue.map(|p| crate::queue::turn_prepared(p, &self.clock, false)) {
             Some(crate::queue::Outcome::Refused(code)) => {

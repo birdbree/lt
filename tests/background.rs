@@ -87,6 +87,7 @@ fn a_class_or_a_shim_asks_for_it_and_the_flag_says_otherwise() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     ));
+    p.ok(&["allow", "--yes"]);
     let lines = said(&p, &["run", "bulk"]);
     assert!(lines.iter().all(|l| low(l)), "the class's: {lines:?}");
     if !usual(&p) {
@@ -265,6 +266,7 @@ fn a_background_runs_ticket_carries_its_own_estimate() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\npoll = \"0.05 s\"\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     ));
+    p.ok(&["allow", "--yes"]);
     kept(&p, "bulk", 1.0, false, 20);
     kept(&p, "bulk", 3.0, true, 5);
     let mut run = p
