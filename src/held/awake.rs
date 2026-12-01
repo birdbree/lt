@@ -47,7 +47,7 @@ pub fn find() -> std::result::Result<PathBuf, String> {
 }
 
 /// How long doctor waits for the keeper's answer around `true`.
-const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+pub const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// The most of a keeper's words read back, from the end.
 const WORDS_READ: u64 = 4096;
