@@ -2151,6 +2151,28 @@ fn cancel_running_with_no_group_stops_the_starter_alone_and_says_so() {
     reaper.join().unwrap().unwrap();
 }
 
+/// A starter that has exited and is not yet reaped (a zombie: its shell reaps it at the next
+/// prompt, `drain --wait` at its next look) is over: `cancel --running` says the run stopped and
+/// exits 0, whether or not the claim recorded the starter's start.
+#[test]
+fn cancel_running_reads_a_starter_not_yet_reaped_as_over() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    hold(&p, "y", &traced("y"));
+    for (n, recorded) in [(1, true), (2, false)] {
+        let (mut starter, pid, start) = living(&p, false, false);
+        going(&p, n, pid, start.filter(|_| recorded), None);
+        let o = p.run(&["queue", "cancel", &n.to_string(), "--running"], None);
+        let _ = starter.wait();
+        assert_eq!(
+            o.code, 0,
+            "start recorded: {recorded}: {}{}",
+            o.stdout, o.stderr
+        );
+        assert!(o.stdout.contains(&format!("#{n} stopped")), "{}", o.stdout);
+    }
+}
+
 /// `retry` refuses while the last attempt is not over: its claim's process still lives (it was
 /// stopped, and has not yet ended). It says so and changes nothing; once that process is gone it
 /// holds the run again.
