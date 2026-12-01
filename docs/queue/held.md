@@ -188,6 +188,15 @@ no waiter is going (a unit installed and not loaded runs none), never taking the
 A window's `at_once` is the most the drain starts together; the queue's classes still decide how
 many actually run at once, so a held run may wait in the queue as any run does.
 
+**`keep_awake = true`** in a window keeps the machine from sleeping while one of its held runs
+goes (from its command's start to its end, whoever started it): on macOS `caffeinate -i -w PID`,
+on Linux `systemd-inhibit --what=idle --mode=block` around a shell that waits while that pid
+lives, each found on `PATH`. The pid is the run's starter, which lives as long as the run goes,
+so the keeper ends by itself however the run ends, a stop or a kill included. The run's log says
+which keeper holds it, or that none is to be had here (another platform, or the program not on
+`PATH`), and the run goes on; `lt doctor` warns of such a window. It starts a program, so a
+project's file not allowed sets it for nothing until `lt allow` ([trust](../trust.md)).
+
 - **One drain a window.** A second drain of the same window refuses, naming the first; a drain
   of another window, or of another checkout, goes. A drain of every window passes over one
   another drain holds, and says so.

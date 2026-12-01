@@ -55,6 +55,11 @@ keeps are what a version number promises.
   `lt queue drain --print-unit launchd|systemd` prints a unit that keeps it going (it installs
   nothing; its waiter, `--stand-by`, waits where one started by hand is going and takes over
   when that one ends), and `lt doctor` warns where runs are held and nothing is set to drain them.
+- **Held runs kept awake:** `[queue.windows.NAME] keep_awake = true` keeps the machine from
+  sleeping while one of the window's held runs goes, by `caffeinate` on macOS and
+  `systemd-inhibit` on Linux, found on `PATH`; the keeper watches the run's starter and ends by
+  itself with it. It waits for `lt allow` where a project's file sets it, and `lt doctor` warns
+  where no keeper is to be had.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

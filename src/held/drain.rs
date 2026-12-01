@@ -373,6 +373,8 @@ fn start_claimed(
         Rc::clone(began),
     ));
     let (clock, at) = (t.clock.clone(), state.to_path_buf());
+    // Its window's keeper, as its command starts: it watches this starter, so it ends with it.
+    let keep = super::awake::wanted(&t.config, &run.window);
     t.starter.group = Some(Box::new(move |pgid, pgid_start| {
         let mut more = Map::new();
         more.insert("pgid".into(), json!(pgid));
@@ -385,6 +387,7 @@ fn start_claimed(
             None,
             with_attempt(more, attempt),
         );
+        super::awake::keep(n, keep.as_deref());
     }));
     let began_at = Instant::now();
     let code = t.run(
