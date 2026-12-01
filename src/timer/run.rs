@@ -70,8 +70,32 @@ impl Timer {
             ..
         } = self.plan(kind, command, units, note, ask, depth);
         let kind = kind.as_deref();
+        // What a run that leaves without running keeps of itself (its `left` line).
+        let waiting = match &queue {
+            Some(crate::queue::Prep::Queued(p)) => {
+                Some((p.class.clone(), p.me.group.clone(), self.clock.epoch()))
+            }
+            _ => None,
+        };
+        let held = std::mem::take(&mut self.held);
         let turn = match queue.map(|p| crate::queue::turn_prepared(p, &self.clock, false)) {
-            Some(crate::queue::Outcome::Refused(code)) => return code,
+            Some(crate::queue::Outcome::Refused(code)) => {
+                let why = match code {
+                    crate::queue::TAKEN_OUT => Some("leave"),
+                    crate::queue::GAVE_UP => Some("gave-up"),
+                    _ => None,
+                };
+                if let (Some(why), Some((class, group, since))) = (why, waiting) {
+                    let now = self.clock.epoch();
+                    let mut left = json!({"event": "left", "kind": label, "class": class, "group": group,
+                        "why": why, "waited_minutes": round2((now - since) / 60.0), "t": round1(now)});
+                    if let Some(o) = left.as_object_mut() {
+                        o.extend(held.clone());
+                    }
+                    let _ = self.append(&left, "starts");
+                }
+                return code;
+            }
             Some(crate::queue::Outcome::Go(t)) => Some(t),
             Some(crate::queue::Outcome::NotQueued) | None => None,
         };
@@ -115,6 +139,7 @@ impl Timer {
         // held is known only once it has started, and is what its run line keeps).
         let can = background && background::available().is_ok();
         if let Some(o) = start.as_object_mut() {
+            o.extend(held.clone());
             o.extend(queued.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
             if can {
                 o.insert("background".into(), json!(true));
@@ -191,6 +216,7 @@ impl Timer {
                     obj.insert("argv".into(), json!(argv));
                 }
                 obj.extend(seen);
+                obj.extend(held);
                 obj.extend(queued.into_iter().map(|(k, v)| (k.to_string(), v)));
                 if lowered {
                     obj.insert("background".into(), json!(true));

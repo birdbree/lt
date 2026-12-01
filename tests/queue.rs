@@ -1237,7 +1237,16 @@ fn a_run_that_leaves_without_running_keeps_a_left_line() {
     assert_eq!(code, linear_time::queue::TAKEN_OUT, "{err}");
     let o = p.run(
         &[
-            "run", "--queue", "--max-wait", "0.3 s", "--then", "fail", "ci", "--", "echo", "ran",
+            "run",
+            "--queue",
+            "--max-wait",
+            "0.3 s",
+            "--then",
+            "fail",
+            "ci",
+            "--",
+            "echo",
+            "ran",
         ],
         None,
     );
@@ -1251,7 +1260,10 @@ fn a_run_that_leaves_without_running_keeps_a_left_line() {
     for (l, why) in left.iter().zip(["leave", "gave-up"]) {
         assert_eq!(l["why"], why, "{l}");
         assert_eq!(l["kind"], "ci", "{l}");
-        assert!(l["class"].is_string() && l["waited_minutes"].is_number(), "{l}");
+        assert!(
+            l["class"].is_string() && l["waited_minutes"].is_number(),
+            "{l}"
+        );
         assert!(l["t"].is_number(), "{l}");
         assert!(l.get("held").is_none(), "not a held run: {l}");
     }

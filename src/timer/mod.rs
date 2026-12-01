@@ -258,6 +258,9 @@ pub struct Timer {
     pub background: bool,
     /// Read a summarised month's runs from its archive, where one is kept (`--archived`).
     pub archived: bool,
+    /// What the next run's start and run lines keep of the held run it is (`held`, `window`,
+    /// `held_minutes`, `for`), where it is one (`lt run --held-run N`).
+    pub held: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What a reference in a placeholder names.
@@ -282,6 +285,7 @@ impl Timer {
             records: None,
             queue_ask: crate::queue::Ask::default(),
             background_ask: None,
+            held: serde_json::Map::new(),
             background: false,
             archived: false,
         })

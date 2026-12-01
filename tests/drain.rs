@@ -37,14 +37,14 @@ fn project(config: &str) -> Project {
 
 /// `lt` with these arguments at the moment `now` (the faked clock), waited on.
 fn at(p: &Project, now: &str, args: &[&str]) -> Out {
-    out(p
+    out(&p
         .command(args)
         .env("LINEAR_TIME_TEST_NOW", now)
         .output()
         .unwrap())
 }
 
-fn out(o: std::process::Output) -> Out {
+fn out(o: &std::process::Output) -> Out {
     Out {
         code: o.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -125,7 +125,11 @@ fn drain_runs_the_held_runs_in_order_and_records_them_as_held() {
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stdout.contains("#1 ci started"), "{}", o.stdout);
-    assert!(o.stdout.contains("#1 ended") && o.stdout.contains("exit 0"), "{}", o.stdout);
+    assert!(
+        o.stdout.contains("#1 ended") && o.stdout.contains("exit 0"),
+        "{}",
+        o.stdout
+    );
     assert!(o.stdout.contains("#2 ci started"), "{}", o.stdout);
     assert_eq!(
         trace(&p),
@@ -206,7 +210,7 @@ fn past_until_nothing_starts_and_the_next_opening_takes_it() {
             o.stdout
         );
     }
-    assert!(trace(&p).is_empty());
+    assert_eq!(trace(&p), Vec::<String>::new());
     let left = left_lines(&p);
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0]["why"], "until");
@@ -226,7 +230,7 @@ fn outside_the_window_drain_says_when_it_opens() {
     let o = at(&p, "2031-03-04T12:00:00Z", &["queue", "drain"]);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stdout.contains("opens 2031-03-05 00:05"), "{}", o.stdout);
-    assert!(trace(&p).is_empty());
+    assert_eq!(trace(&p), Vec::<String>::new());
 }
 
 /// One starter a run, by an exclusive claim (`held/N/claim.json`): `lt run --held-run N` typed by hand
@@ -249,7 +253,7 @@ fn one_starter_a_run_and_by_hand_it_says_so() {
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert!(!o.stdout.contains("#1 ci started"), "{}", o.stdout);
     std::fs::write(p.path().join("gate"), "").unwrap();
-    let o = out(first.wait_with_output().unwrap());
+    let o = out(&first.wait_with_output().unwrap());
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(trace(&p), ["hand ended"], "run once");
     let running = events(&p, 1)
@@ -287,7 +291,8 @@ fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(trace(&p).is_empty(), "{:?}", trace(&p));
     assert!(
-        o.stdout.contains("#2 is claimed on another-host: left alone here"),
+        o.stdout
+            .contains("#2 is claimed on another-host: left alone here"),
         "{}",
         o.stdout
     );
@@ -296,11 +301,17 @@ fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
         .filter(|e| e["event"] == "ended")
         .collect();
     assert_eq!(ended.len(), 1, "{ended:?}");
-    assert!(ended[0]["exit"].is_null() && ended[0]["lost"] == true, "{ended:?}");
+    assert!(
+        ended[0]["exit"].is_null() && ended[0]["lost"] == true,
+        "{ended:?}"
+    );
     assert!(events(&p, 2).iter().all(|e| e["event"] != "ended"));
     at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_eq!(
-        events(&p, 1).iter().filter(|e| e["event"] == "ended").count(),
+        events(&p, 1)
+            .iter()
+            .filter(|e| e["event"] == "ended")
+            .count(),
         1,
         "ended as lost once"
     );
@@ -315,11 +326,29 @@ fn a_second_drain_of_a_window_refuses_and_another_window_goes() {
         "{NIGHT}[queue.windows.early]\nfrom = \"00:00\"\nuntil = \"06:00\"\n"
     ));
     p.ok(&[
-        "queue", "hold", "--window", "night", "--for", "held open", "ci", "--", "sh", "-c",
+        "queue",
+        "hold",
+        "--window",
+        "night",
+        "--for",
+        "held open",
+        "ci",
+        "--",
+        "sh",
+        "-c",
         &gated("night"),
     ]);
     p.ok(&[
-        "queue", "hold", "--window", "early", "--for", "beside", "ci", "--", "sh", "-c",
+        "queue",
+        "hold",
+        "--window",
+        "early",
+        "--for",
+        "beside",
+        "ci",
+        "--",
+        "sh",
+        "-c",
         &traced("early"),
     ]);
     let first = spawn(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
@@ -327,7 +356,8 @@ fn a_second_drain_of_a_window_refuses_and_another_window_goes() {
     let o = at(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
     assert_ne!(o.code, 0);
     assert!(
-        o.stderr.contains("the window night is being drained by pid"),
+        o.stderr
+            .contains("the window night is being drained by pid"),
         "{}",
         o.stderr
     );
@@ -335,7 +365,7 @@ fn a_second_drain_of_a_window_refuses_and_another_window_goes() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(trace(&p).contains(&"early ended".to_string()));
     std::fs::write(p.path().join("gate"), "").unwrap();
-    assert_eq!(out(first.wait_with_output().unwrap()).code, 0);
+    assert_eq!(out(&first.wait_with_output().unwrap()).code, 0);
 }
 
 /// A held run sees a named variable as held, one held unset as
@@ -359,7 +389,7 @@ fn a_held_run_runs_with_the_environment_it_was_held_with() {
     ]);
     c.env("LT_KEPT", "as-held").env_remove("LT_UNSET");
     assert!(c.status().unwrap().success());
-    let o = out(p
+    let o = out(&p
         .command(&["queue", "drain"])
         .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
         .env("LT_KEPT", "the-drains")
@@ -400,7 +430,11 @@ fn a_later_form_or_an_unknown_state_is_never_started() {
         "{}",
         o.stdout
     );
-    assert!(o.stdout.contains("left alone: #2 (deferred"), "{}", o.stdout);
+    assert!(
+        o.stdout.contains("left alone: #2 (deferred"),
+        "{}",
+        o.stdout
+    );
     for n in ["1", "2"] {
         assert_eq!(at(&p, IN_NIGHT, &["run", "--held-run", n]).code, 2);
     }
@@ -418,7 +452,7 @@ fn a_run_going_keeps_its_configuration_until_it_ends() {
     });
     let file = p.path().join("linear-time.toml").display().to_string();
     let under = |p: &Project| {
-        out(p
+        out(&p
             .command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
             .env("LINEAR_TIME_CONFIG", &file)
             .output()
@@ -428,7 +462,7 @@ fn a_run_going_keeps_its_configuration_until_it_ends() {
     assert_ne!(o.code, 0);
     assert!(o.stderr.contains("were held under"), "{}", o.stderr);
     std::fs::write(p.path().join("gate"), "").unwrap();
-    assert_eq!(out(drain.wait_with_output().unwrap()).code, 0);
+    assert_eq!(out(&drain.wait_with_output().unwrap()).code, 0);
     let o = under(&p);
     assert_eq!(o.code, 0, "{}", o.stderr);
 }
@@ -440,7 +474,7 @@ fn a_drain_under_another_configuration_is_refused() {
     let p = project(NIGHT);
     hold(&p, "x", &traced("x"));
     let file = p.path().join("linear-time.toml").display().to_string();
-    let o = out(p
+    let o = out(&p
         .command(&["queue", "drain"])
         .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
         .env("LINEAR_TIME_CONFIG", &file)
@@ -452,7 +486,7 @@ fn a_drain_under_another_configuration_is_refused() {
         "{}",
         o.stderr
     );
-    assert!(trace(&p).is_empty());
+    assert_eq!(trace(&p), Vec::<String>::new());
 }
 
 /// What the drain trusts: a project file allowed and changed since is no
@@ -496,7 +530,7 @@ fn turned_off_drain_refuses() {
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_ne!(o.code, 0);
     assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
-    assert!(trace(&p).is_empty());
+    assert_eq!(trace(&p), Vec::<String>::new());
 }
 
 /// Held runs are counted wherever a checkout's state is left behind or taken over: a checkout moved with runs held is said at the next use, with the count; `state
@@ -506,7 +540,11 @@ fn a_moved_checkouts_held_runs_are_counted() {
     let p = Project::new(None);
     let old = p.path().join("was/proj");
     std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("linear-time.toml"), format!("root = true\n{NIGHT}")).unwrap();
+    std::fs::write(
+        old.join("linear-time.toml"),
+        format!("root = true\n{NIGHT}"),
+    )
+    .unwrap();
     let o = p.run_at(
         &old,
         &["queue", "hold", "--for", "x", "ci", "--", "true"],
@@ -551,7 +589,7 @@ fn a_later_lts_run_is_set_aside_by_cancel_force() {
     std::fs::write(&ev, text).unwrap();
     let file = p.path().join("linear-time.toml").display().to_string();
     let under = |p: &Project| {
-        out(p
+        out(&p
             .command(&["queue", "hold", "--for", "b", "ci", "--", "true"])
             .env("LINEAR_TIME_CONFIG", &file)
             .output()

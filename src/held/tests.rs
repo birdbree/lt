@@ -31,6 +31,7 @@ fn entry(id: u64, kind: &str) -> Entry {
             event: "held".into(),
             t: 0.0,
             by: None,
+            more: serde_json::Map::new(),
         }],
     }
 }
@@ -133,6 +134,7 @@ fn a_state_is_the_fold_of_its_events_and_an_unknown_one_leaves_it_alone() {
         event: e.into(),
         t: 0.0,
         by: None,
+        more: serde_json::Map::new(),
     };
     assert_eq!(super::state_of(&[ev("held")]), State::Held);
     let s = super::state_of(&[ev("held"), ev("started")]);

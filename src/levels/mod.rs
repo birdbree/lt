@@ -100,6 +100,9 @@ pub struct Found {
     pub trusted: bool,
     /// Allowed under an older lt's store, which is no longer trusted: to be allowed again.
     pub allowed_before: bool,
+    /// Allowed once and changed since (or allowed under an older store): what was agreed to is
+    /// not what it says now. A drain of held runs refuses under it.
+    pub changed_since_allowed: bool,
 }
 
 /// Something a level set that is not obeyed until the user allows its file.
@@ -829,9 +832,12 @@ fn read_levels(start: &Path, store: &TrustStore) -> Result<Merged> {
             line: lines.get(key).copied(),
         };
         lay(&mut m.table, t, "", &origin, &mut m.origins);
+        let before = !trusted && allowed_before(store, &path);
         m.files.push(Found {
             kind,
-            allowed_before: !trusted && allowed_before(store, &path),
+            allowed_before: before,
+            changed_since_allowed: before
+                || (!trusted && store.allowed.contains_key(&dir_key(&path))),
             path,
             trusted,
         });
