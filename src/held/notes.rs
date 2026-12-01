@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A held run's notes (`lt queue hold --notes FILE`): the person's own document for whoever
-//! starts or reads the run later, kept whole in `held/N/notes.md` (the user's alone), never
-//! changed after, never redacted, and shown only to someone who asks for that run's notes. What
+//! starts or reads the run later, kept whole as `notes.md` in the held run's directory (the
+//! user's alone), never changed after, never redacted, and shown only to someone who asks for
+//! that run's notes. What
 //! goes out of it is its SHA-256 (`notes_sha` on `run.json` and the run's lines). A project may
 //! ask for notes and their shape under `[queue.held]` (`notes`, `notes_headings`,
 //! `notes_template`); lt reads no meaning into the text beyond the headings it asks for.
