@@ -75,6 +75,7 @@ a key in no row applies at once:
 | shims | `shims.NAME.then` | it is `"run"` | lets a run that has waited its longest go where a farther level fails it |
 | shims | `shims.NAME.enabled` | it is `false`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.background` | it is `false`, of a `shims.NAME` a farther level sets | gives a shim's runs the usual priority where a farther level puts them in the background |
+| shims | `shims.NAME.defer` | it is `false`, of a `shims.NAME` a farther level sets | runs its calls now where a farther level's class defers them to a window |
 | shims | `shims.NAME.tty_only` | it is `true`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.only` | it changes what a farther level set, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.skip` | it changes what a farther level set, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
