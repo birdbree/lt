@@ -3356,3 +3356,123 @@ fn doctor_says_where_keep_awake_has_no_keeper() {
     let f = says(&fake_keeper(&p));
     assert!(f.is_empty(), "{f:?}");
 }
+
+/// The keeper's name on this platform.
+fn keeper_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "caffeinate"
+    } else {
+        "systemd-inhibit"
+    }
+}
+
+/// A held run started by hand in a terminal's foreground (no process group of its own) is kept
+/// awake too, and says so.
+#[test]
+fn keep_awake_holds_for_a_run_started_by_hand_at_a_terminal() {
+    let p = project(AWAKE);
+    let path = fake_keeper(&p);
+    hold(&p, "x", &traced("x"));
+    let lt = env!("CARGO_BIN_EXE_lt");
+    let mut c = p.program("script");
+    if cfg!(target_os = "macos") {
+        c.args(["-q", "/dev/null", lt, "run", "--held-run", "1"]);
+    } else {
+        c.args([
+            "-q",
+            "-e",
+            "-c",
+            &format!("{lt} run --held-run 1"),
+            "/dev/null",
+        ]);
+    }
+    c.env("PATH", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let o = finish(c.spawn().expect("script, to give the run a terminal"));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    until("the keeper started and ended", || {
+        keeper_log(&p).contains(&"ended".to_string())
+    });
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains("kept awake"), "{said}");
+}
+
+/// The keeper is found as lt finds a program of its own: past lt's shims (a shim of the
+/// keeper's name is never what runs), and never by a relative `PATH` entry (joined to the
+/// run's directory, inside the checkout).
+#[test]
+fn the_keeper_is_never_a_shim_nor_found_by_a_relative_path_entry() {
+    let p = project(AWAKE);
+    let name = keeper_name();
+    let log = p.path().join("keeper.log").display().to_string();
+    let rel = common::programs(
+        &p.path().join("rel"),
+        &[(name, &format!("echo relative >> '{log}'"))],
+    );
+    assert!(rel.ends_with("rel/bin"));
+    p.ok(&["shims", "add", name]);
+    p.ok(&["shims", "install"]);
+    assert!(p.shims_dir().join(name).exists(), "the shim is there");
+    let path = format!("rel/bin:{}:{}", p.shims_dir().display(), fake_keeper(&p));
+    hold(&p, "x", &traced("x"));
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("PATH", &path)],
+    ));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    until("the keeper ended", || {
+        keeper_log(&p).contains(&"ended".to_string())
+    });
+    let kept = keeper_log(&p);
+    assert!(!kept.contains(&"relative".to_string()), "{kept:?}");
+    assert!(
+        p.lines("runs")
+            .iter()
+            .all(|l| !l.to_string().contains(name)),
+        "the shim ran it: {:?}",
+        p.lines("runs")
+    );
+}
+
+/// A keeper that ends at once (refused, as `systemd-inhibit` is outside an active session)
+/// keeps nothing awake: the run says it is not kept awake and why, and goes on; doctor says
+/// the keeper is refused here.
+#[test]
+fn a_keeper_that_ends_at_once_is_said_and_the_run_goes_on() {
+    let p = project(AWAKE);
+    let bin = common::programs(
+        &p.path().join("refusing"),
+        &[(keeper_name(), "echo 'Access denied' >&2; exit 1")],
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    hold(&p, "x", &traced("x"));
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("PATH", &path)],
+    ));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("not kept awake"), "{}", o.stderr);
+    assert!(o.stderr.contains("Access denied"), "{}", o.stderr);
+    assert!(!o.stderr.contains("lt: kept awake"), "{}", o.stderr);
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["doctor", "--json"],
+        &[("PATH", &path)],
+    ));
+    assert!(
+        o.stdout.contains("keep_awake") && o.stdout.contains("Access denied"),
+        "{}",
+        o.stdout
+    );
+}
