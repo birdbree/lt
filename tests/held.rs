@@ -757,6 +757,32 @@ mod held {
         }
     }
 
+    /// The configuration runs are held under is recorded as an absolute path, made from the
+    /// holder's working directory: a relative `LINEAR_TIME_CONFIG` and the absolute path to the
+    /// same file agree, and the record needs no directory to be read.
+    #[test]
+    fn a_relative_and_an_absolute_configuration_path_agree() {
+        let p = project(NIGHT);
+        let file = p.path().join("linear-time.toml");
+        for named in ["linear-time.toml", &file.display().to_string()] {
+            let o = p
+                .command(&["queue", "hold", "--for", "x", "ci", "--", "true"])
+                .env("LINEAR_TIME_CONFIG", named)
+                .output()
+                .unwrap();
+            assert!(
+                o.status.success(),
+                "{named}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+        let rec: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(p.state_dir().join("held/config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rec["config"], file.display().to_string(), "{rec}");
+    }
+
     /// Two writers holding at once get a number each, never one between them.
     #[test]
     fn two_holders_at_once_take_two_numbers() {
