@@ -8,7 +8,7 @@ use crate::doctor::{Check, Ctx, Finding, Status};
 
 pub const CHECKS: &[Check] = &[Check {
     id: "held.windows",
-    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, runs that left for good in the last day",
+    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day",
     faults: &[
         (
             "a window passed with runs held and no drain",
@@ -17,6 +17,10 @@ pub const CHECKS: &[Check] = &[Check {
         (
             "a run's directory with no run.json, older than an hour (its writer stopped)",
             "lt queue held --remove-half N",
+        ),
+        (
+            "a directory left in held/removing/ by a `lt queue held --remove-half` stopped between its two steps",
+            "look at it; where it holds a run.json, move it back to held/N, else remove it",
         ),
         (
             "a run left for good: its directory is gone, or leads outside the project",
@@ -65,6 +69,20 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
                 .fix(format!("lt queue held --remove-half {n}")),
             );
         }
+    }
+    // Taken aside by a `--remove-half` that stopped before it removed it: no run, and nothing
+    // else removes it.
+    let removing = super::dir_in(&state).join("removing");
+    for left in std::fs::read_dir(&removing).into_iter().flatten().flatten() {
+        let at = left.path().display().to_string();
+        out.push(
+            Finding::warn(
+                id,
+                format!("{at} was left there by `lt queue held --remove-half`, stopped between its two steps"),
+                "it is no run, and nothing removes it",
+            )
+            .fix(format!("look at it; where it holds a run.json, move it back to held/ under its number; else rm -r {at}")),
+        );
     }
     out.extend(left_for_good(id, &runs, now));
     let held: Vec<&Entry> = runs.iter().filter(|e| e.state == State::Held).collect();

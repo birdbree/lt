@@ -2559,3 +2559,22 @@ fn retry_refuses_while_a_group_it_cannot_tell_lives() {
     end_group(&p, other, g);
     p.ok(&["queue", "retry", "1"]);
 }
+
+/// A directory left in `held/removing/` (a `--remove-half` stopped between taking it aside and
+/// removing it) is named by doctor, with what to do: look, then remove it, or move it back where
+/// it holds a run.json.
+#[test]
+fn doctor_names_a_directory_left_being_removed() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let left = p.state_dir().join("held/removing/7");
+    std::fs::create_dir_all(&left).unwrap();
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["status"] == "warn"
+            && f["what"]
+                .as_str()
+                .is_some_and(|x| x.contains(&left.display().to_string()))),
+        "{f:?}"
+    );
+}
