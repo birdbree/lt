@@ -873,7 +873,8 @@ mod held {
         p.write("notes.md", "something else\n");
         assert_eq!(p.ok(&["queue", "notes", "1"]), NOTES);
         let show = p.ok(&["queue", "show", "1"]);
-        assert!(show.contains("notes: 5 lines, \"Why\""), "{show}");
+        assert!(show.contains("notes: 5 lines ("), "{show}");
+        assert!(!show.contains("Why"), "no heading: {show}");
         assert!(!show.contains("faster"), "{show}");
         let json: serde_json::Value =
             serde_json::from_str(p.ok(&["queue", "show", "1", "--json"]).trim()).unwrap();
@@ -999,6 +1000,104 @@ mod held {
         p.ok(&["allow", "--yes"]);
         let out = p.fails(&["queue", "notes", "--template"]);
         assert!(out.contains("outside"), "{out}");
+    }
+
+    /// A template that is a link leading outside the project is refused, by `--template` and
+    /// at a hold, judged where it leads.
+    #[test]
+    fn a_template_linked_to_outside_the_project_is_refused() {
+        let p = project(&format!(
+            "{NIGHT}[queue.held]\nnotes_template = \"template.md\"\n"
+        ));
+        p.ok(&["allow", "--yes"]);
+        let outside = p.path().parent().unwrap().join(format!(
+            "outside-{}.md",
+            p.path().file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::write(&outside, "## Why\n(say why)\n").unwrap();
+        std::os::unix::fs::symlink(&outside, p.path().join("template.md")).unwrap();
+        let out = p.fails(&["queue", "notes", "--template"]);
+        assert!(out.contains("outside"), "{out}");
+        p.write("notes.md", NOTES);
+        let o = hold_with_notes(&p, "notes.md");
+        assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+        assert!(o.stderr.contains("outside"), "{}", o.stderr);
+        assert!(nothing_held(&p));
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    /// The template is read as notes are: at most 256 KiB of UTF-8, refused in lt's own words.
+    #[test]
+    fn a_template_too_large_or_not_utf8_is_refused_in_lts_words() {
+        for (bytes, says) in [
+            (vec![b'x'; 256 * 1024 + 1], "256 KiB"),
+            (b"caf\xe9\n".to_vec(), "UTF-8"),
+        ] {
+            let p = project(&format!(
+                "{NIGHT}[queue.held]\nnotes_template = \"template.md\"\n"
+            ));
+            p.ok(&["allow", "--yes"]);
+            std::fs::write(p.path().join("template.md"), &bytes).unwrap();
+            let out = p.fails(&["queue", "notes", "--template"]);
+            assert!(
+                out.contains(says) && out.contains("template"),
+                "{says}: {out}"
+            );
+            assert!(!out.contains("stream did not contain"), "{out}");
+        }
+    }
+
+    /// A line inside a fenced code block is no heading, in the notes and in the template alike.
+    #[test]
+    fn a_heading_inside_a_code_block_is_no_heading() {
+        let p = project(&format!(
+            "{NIGHT}[queue.held]\nnotes_headings = [\"Why\"]\n"
+        ));
+        p.ok(&["allow", "--yes"]);
+        p.write("notes.md", "## Context\n```\n# Why\nbecause\n```\n");
+        let o = hold_with_notes(&p, "notes.md");
+        assert_eq!(o.code, 2, "a fenced line is no heading: {}", o.stdout);
+        assert!(o.stderr.contains("Why"), "{}", o.stderr);
+        let p = project(&format!(
+            "{NIGHT}[queue.held]\nnotes_template = \"template.md\"\n"
+        ));
+        p.ok(&["allow", "--yes"]);
+        p.write("template.md", "## Example\n```\n## Why\n(say why)\n```\n");
+        p.write(
+            "notes.md",
+            "## Example\n```\n## Why\n(say why)\n```\nmine\n",
+        );
+        let o = hold_with_notes(&p, "notes.md");
+        assert_eq!(
+            o.code, 0,
+            "no section of the template is left: {}",
+            o.stderr
+        );
+    }
+
+    /// `notes` and `show` compare the kept notes with their SHA-256: notes changed since are
+    /// still printed, and said to differ; notes gone are said gone, never "held with none".
+    #[test]
+    fn notes_changed_or_gone_since_they_were_held_are_said_so() {
+        let p = project(NIGHT);
+        p.ok(&["allow", "--yes"]);
+        p.write("notes.md", NOTES);
+        let o = hold_with_notes(&p, "notes.md");
+        assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+        let kept = p.state_dir().join("held/1/notes.md");
+        std::fs::write(&kept, "changed by hand\n").unwrap();
+        let o = p.run(&["queue", "notes", "1"], None);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert_eq!(o.stdout, "changed by hand\n");
+        assert!(o.stderr.contains("changed since"), "{}", o.stderr);
+        let show = p.ok(&["queue", "show", "1"]);
+        assert!(show.contains("changed since"), "{show}");
+        std::fs::remove_file(&kept).unwrap();
+        let out = p.fails(&["queue", "notes", "1"]);
+        assert!(out.contains("gone"), "{out}");
+        assert!(!out.contains("held with none"), "{out}");
+        let show = p.ok(&["queue", "show", "1"]);
+        assert!(show.contains("notes: gone"), "{show}");
     }
 
     /// `notes` and `notes_headings` from a project's file not allowed: asking for more applies
