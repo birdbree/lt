@@ -951,12 +951,12 @@ fn a_drains_run_whose_turn_comes_past_until_leaves_unrun_and_stays_held() {
     let p = project(&format!("{NIGHT}{ONE_AT_A_TIME}"));
     hold(&p, "late", &traced("late"));
     let t0 = system_now();
-    // Three seconds before `until`, and moving.
-    let now = format!("2031-03-05T08:29:57Z~{t0}");
+    // Ten seconds before `until`, and moving (room for a slow machine to start the drain).
+    let now = format!("2031-03-05T08:29:50Z~{t0}");
     let b = blocker(&p, &now);
     let drain = spawn(&p, &now, &["queue", "drain"]);
     until("#1 claimed", || claim(&p, 1).is_file());
-    while system_now() < t0 + 4.0 {
+    while system_now() < t0 + 11.0 {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::fs::write(p.path().join("gate"), "").unwrap();
