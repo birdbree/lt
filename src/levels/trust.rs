@@ -1040,9 +1040,13 @@ mod tests {
     fn covers(pattern: &str, key: &str) -> bool {
         let p: Vec<&str> = pattern.split('.').collect();
         let k: Vec<&str> = key.split('.').collect();
-        // A rule's `*` stands for any name or key (`{queue}.classes.*.*` covers every key of a
-        // class, nested ones too).
-        p.len() <= k.len() && p.iter().zip(&k).all(|(a, b)| a == b || *a == "*")
+        // A `*` that follows another stands for any key, as `{queue}.classes.*.*` covers every
+        // key of a class, nested ones too; any other part is matched as it is written.
+        p.len() <= k.len()
+            && p.iter()
+                .zip(&k)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || (*a == "*" && i > 0 && p[i - 1] == "*"))
     }
 
     /// Keys the types offer that the configuration refuses outright, so no level sets them and

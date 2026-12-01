@@ -54,9 +54,11 @@ keeps are what a version number promises.
   held back only its keys that changed or competed with a class of yours where they set one: so
   a cloned file could put every run of a kind in a class of its own with any `at_once`. Each of
   its keys is said on lt's held-back lines (`lt config`, `lt config --for`, `lt allow`) and by
-  `lt doctor`; `lt queue` says in one line that they wait, naming the file; and a run that
-  queues while they are held back says so once on standard error (not with `--quiet`, nor from
-  a shim whose `say` is `none`). A class's
+  `lt doctor`; `lt queue` says in one line that they wait, naming the file; and the first run that
+  queues while they are held back says so on standard error, once for each file and content
+  (not with `--quiet`, nor from a shim whose `say` is `none`). A class of your own whose
+  `beside` names a class such a file defines runs as before, that entry passed over and said
+  with the rest; a `--queue=NAME` naming such a class says it waits for `lt allow`. A class's
   `background` waits with the rest of its class; a shim's own `background` and `lt run
   --background` are unchanged. To keep a project's classes: `lt allow` (after reading the
   file), or put the classes in your own file (`~/.config/linear-time/config.toml`). A class's

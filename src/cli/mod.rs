@@ -366,9 +366,6 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             match cmd {
                 QueueCmd::Status => {
                     crate::queue::cmd_status(&c.queue, &clock, json, queue.as_deref())?;
-                    if !json && let Some(words) = crate::levels::classes_held(&c.levels) {
-                        println!("{words}");
-                    }
                 }
                 QueueCmd::Wait { class, flags } => {
                     let mut ask = flags.ask()?;

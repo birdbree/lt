@@ -104,6 +104,7 @@ pub(super) fn queues_of(
         windows,
         held_off: q.held.enabled == Some(false),
         held_env: held_env(q.held.env.as_deref().unwrap_or_default(), at)?,
+        classes_held: None,
     })
 }
 

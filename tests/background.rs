@@ -138,7 +138,11 @@ fn an_unallowed_files_class_is_held_back_whole_background_included() {
         "linear-time.toml",
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     );
-    if !usual(&p) {
+    if usual(&p) {
+        eprintln!(
+            "the test runs at the background's priority already: its held-back half is not checked here"
+        );
+    } else {
         let lines = said(&p, &["run", "bulk"]);
         assert!(lines.iter().all(|l| !low(l)), "held back: {lines:?}");
     }

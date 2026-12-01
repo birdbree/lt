@@ -1446,7 +1446,7 @@ fn beside_a_class_held_back_is_passed_over_and_beside_none_is_refused_where_writ
         &p,
         "[queue.classes.heavy]\nkinds = [\"build\"]\nbeside = { nowhere = {} }\n",
     );
-    let o = p.run(&["run", "build", "--queue", "--", "true"], None);
+    let o = p.run(&["queue"], None);
     assert_ne!(o.code, 0);
     assert!(
         o.stderr.contains(&user.display().to_string()) && o.stderr.contains("nowhere"),

@@ -775,6 +775,17 @@ fn load_at_as(dir: &Path, required: bool, check_state: bool) -> Result<Config> {
     if check_state {
         crate::state::check(&c.root, &c.state_dir)?;
     }
+    // The classes held back until `lt allow`, by queue, and what is said of them.
+    for ((at, name), file) in crate::levels::held_classes(&levels) {
+        let q = match at.strip_prefix("queues.") {
+            Some(n) => c.queue.named.get_mut(n),
+            None => Some(&mut c.queue.default),
+        };
+        if let Some(q) = q {
+            q.held_classes.insert(name, file);
+        }
+    }
+    c.queue.classes_held = crate::levels::classes_held(&levels);
     c.levels = levels;
     Ok(c)
 }
