@@ -3475,3 +3475,66 @@ fn a_keeper_that_ends_at_once_is_said_and_the_run_goes_on() {
         o.stdout
     );
 }
+
+/// A keeper that says something after it has started (past the moment it is looked at) goes on
+/// holding: its words go to `keeper.log` in the run's directory, never to a pipe closed under
+/// it.
+#[test]
+fn a_keeper_that_speaks_later_goes_on_holding_and_its_words_are_kept() {
+    let p = project(AWAKE);
+    let log = p.path().join("keeper.log").display().to_string();
+    let script = if cfg!(target_os = "macos") {
+        format!(
+            "echo \"$*\" >> '{log}'\nsleep 0.5\necho said-later >&2\nwhile kill -0 \"$3\" 2>/dev/null; do sleep 0.05; done\necho ended >> '{log}'"
+        )
+    } else {
+        format!(
+            "echo \"$*\" >> '{log}'\nsleep 0.5\necho said-later >&2\nwhile [ \"${{1#--}}\" != \"$1\" ]; do shift; done\n\"$@\"\necho ended >> '{log}'"
+        )
+    };
+    let bin = common::programs(&p.path().join("talker"), &[(keeper_name(), &script)]);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    hold(&p, "x", "sleep 1.5");
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("PATH", &path)],
+    ));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    until("the keeper held to the run's end", || {
+        keeper_log(&p).contains(&"ended".to_string())
+    });
+    let words = std::fs::read_to_string(p.state_dir().join("held/1/keeper.log")).unwrap();
+    assert!(words.contains("said-later"), "{words}");
+}
+
+/// Doctor gives a keeper that does not answer a few seconds, then says it could not tell.
+#[test]
+fn doctor_gives_a_keeper_that_does_not_answer_a_few_seconds() {
+    let p = project(AWAKE);
+    let bin = common::programs(&p.path().join("slow"), &[(keeper_name(), "sleep 60")]);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    hold(&p, "x", &traced("x"));
+    let began = Instant::now();
+    let o = finish(spawn_with(
+        &p,
+        IN_NIGHT,
+        &["doctor", "--json"],
+        &[("PATH", &path)],
+    ));
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(o.stdout.contains("could not tell"), "{}", o.stdout);
+}
