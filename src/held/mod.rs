@@ -353,13 +353,28 @@ pub fn config_here() -> Option<String> {
     crate::levels::named_config().map(|p| p.display().to_string())
 }
 
-/// Where a held run runs: its directory, kept relative to the project's root when it was held,
-/// under the root it has now. One that would lead out of the root (an absolute path, a `..`)
-/// is refused: `run.json` is read from disk, and a directory is no place to trust blindly.
-pub fn run_dir_of(root: &Path, run: &Held) -> Result<PathBuf> {
+/// Where a held run would run, now.
+pub enum RunDir {
+    /// Its directory, links followed, under the root's own resolved path: what is used, as it
+    /// is, with nothing read again between the check and the use.
+    At(PathBuf),
+    /// It leads out of the checkout now (a link a pull made, say).
+    Outside,
+    /// It is gone, or is no directory.
+    Gone,
+}
+
+/// A held run's directory as it is now: kept relative to the root when it was held, resolved
+/// with links followed, and judged against the root's own resolved path.
+pub fn run_dir_of(root: &Path, run: &Held) -> Result<RunDir> {
     let dir = crate::name::InsideDir::checked(&run.dir)
         .map_err(|e| Error(format!("#{}: {e}: not run", run.id)))?;
-    Ok(crate::levels::normal(&dir.path_in(root)))
+    let real_root = std::fs::canonicalize(root).map_err(|e| crate::error::io(root, &e))?;
+    Ok(match std::fs::canonicalize(dir.path_in(root)) {
+        Ok(r) if !r.starts_with(&real_root) => RunDir::Outside,
+        Ok(r) if r.is_dir() => RunDir::At(r),
+        _ => RunDir::Gone,
+    })
 }
 
 /// A drain under `config` refused where runs are still held under another: the windows of the

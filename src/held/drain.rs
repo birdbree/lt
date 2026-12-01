@@ -130,6 +130,10 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         bail!("{}", claimed(claim_of(&state, n)));
     }
     let run = &e.run;
+    let dir = match where_to_run(&c, &state, &e)? {
+        Ok(d) => d,
+        Err(why) => bail!("{why}: not run"),
+    };
     // The environment it was held with, over this one; then its directory.
     let shims = state.join("shims");
     for (k, v) in super::env_for(run, Some(&shims)) {
@@ -142,10 +146,11 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
             }
         }
     }
-    let dir = super::run_dir_of(&c.root, run)?;
-    std::env::set_current_dir(&dir).map_err(|e| crate::error::io(&dir, &e))?;
-    // Read again under the configuration it was held with.
+    // The checkout's own configuration, read from its root under the configuration the run was
+    // held with: never one found from the run's directory.
+    std::env::set_current_dir(&c.root).map_err(|x| crate::error::io(&c.root, &x))?;
     let mut t = crate::timer::Timer::new(crate::config::load(true)?)?;
+    std::env::set_current_dir(&dir).map_err(|x| crate::error::io(&dir, &x))?;
     t.queue_ask = ask;
     let now = t.clock.epoch();
     let mut held = Map::new();
@@ -179,6 +184,35 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     );
     super::event_with(&state, n, "ended", clock.epoch(), None, more)?;
     Ok(code)
+}
+
+/// Where a held run would run now, or why it will not: a directory that leads out of the
+/// checkout, or is gone, ends the run (`left`, why `outside` or `gone`), so it is not tried at
+/// every opening; a person holds it again from where it should run.
+fn where_to_run(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+) -> Result<std::result::Result<PathBuf, String>> {
+    let (why, words) = match super::run_dir_of(&c.root, &e.run)? {
+        super::RunDir::At(d) => return Ok(Ok(d)),
+        super::RunDir::Outside => ("outside", "now leads outside the project"),
+        super::RunDir::Gone => ("gone", "is gone"),
+    };
+    let clock = c.clock()?;
+    let now = clock.epoch();
+    let mut more = Map::new();
+    more.insert("why".into(), json!(why));
+    super::event_with(state, e.run.id, "left", now, None, more)?;
+    let line = json!({"event": "left", "kind": e.run.kind, "class": Value::Null, "group": e.run.group,
+        "why": why, "waited_minutes": ((now - e.run.added) / 60.0 * 100.0).round() / 100.0,
+        "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
+    crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
+    Ok(Err(format!(
+        "{} left: its directory {} {words}; hold it again from where it should run",
+        e.tag(),
+        e.run.dir
+    )))
 }
 
 /// `lt queue log N`: a held run's output, as its drain kept it.
@@ -312,7 +346,7 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<b
                 );
             }
         }
-        Some(o) => failed = run_window(state, w, clock, o)?,
+        Some(o) => failed = run_window(c, state, w, clock, o)?,
     }
     for l in alone {
         println!("{l}");
@@ -322,7 +356,13 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<b
 
 /// The window's runs started in their order, `at_once` at a time, until none is left or
 /// `until` passes; whether one failed.
-fn run_window(state: &Path, w: &Window, clock: &Clock, o: Opening) -> Result<bool> {
+fn run_window(
+    conf: &Config,
+    state: &Path,
+    w: &Window,
+    clock: &Clock,
+    open: Opening,
+) -> Result<bool> {
     let lanes = usize::try_from(w.at_once.max(1)).unwrap_or(1);
     let exe = std::env::current_exe().map_err(|e| Error(format!("this lt's own path: {e}")))?;
     let mut going: Vec<(Entry, Child, Instant)> = vec![];
@@ -350,7 +390,7 @@ fn run_window(state: &Path, w: &Window, clock: &Clock, o: Opening) -> Result<boo
             }
         }
         let now = clock.epoch();
-        if going.len() < lanes && now <= o.until {
+        if going.len() < lanes && now <= open.until {
             // Read again before each start: a run held or cancelled meanwhile is seen.
             let next = super::list(state)?.into_iter().find(|e| {
                 e.run.window == w.name
@@ -359,6 +399,11 @@ fn run_window(state: &Path, w: &Window, clock: &Clock, o: Opening) -> Result<boo
                     && claim_of(state, e.run.id).is_none()
             });
             if let Some(e) = next {
+                if let Err(why) = where_to_run(conf, state, &e)? {
+                    println!("{why}");
+                    started.push(e.run.id);
+                    continue;
+                }
                 let log = fsutil::open_append(&run_dir(state, e.run.id)?.join(LOG))?;
                 let err = log.try_clone().map_err(|x| Error(x.to_string()))?;
                 let child = Command::new(&exe)
@@ -370,6 +415,7 @@ fn run_window(state: &Path, w: &Window, clock: &Clock, o: Opening) -> Result<boo
                         "--held-by",
                         &format!("drain:{}", w.name),
                     ])
+                    .current_dir(&conf.root)
                     .stdin(Stdio::null())
                     .stdout(log)
                     .stderr(err)
@@ -393,7 +439,7 @@ fn run_window(state: &Path, w: &Window, clock: &Clock, o: Opening) -> Result<boo
     }
     // Past `until` with runs left: said, and kept for the next opening.
     let now = clock.epoch();
-    if now > o.until {
+    if now > open.until {
         for e in super::list(state)?
             .iter()
             .filter(|e| e.run.window == w.name && e.state == State::Held)

@@ -642,7 +642,9 @@ fn held_in_sub() -> Project {
     std::fs::create_dir(&sub).unwrap();
     let o = p.run_at(
         &sub,
-        &["queue", "hold", "--for", "in sub", "ci", "--", "touch", "marker"],
+        &[
+            "queue", "hold", "--for", "in sub", "ci", "--", "touch", "marker",
+        ],
         None,
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -660,7 +662,8 @@ fn a_directory_that_now_leads_outside_is_never_run() {
     std::os::unix::fs::symlink(elsewhere.path(), p.path().join("sub")).unwrap();
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert!(
-        o.stdout.contains("#1 left: its directory sub now leads outside the project"),
+        o.stdout
+            .contains("#1 left: its directory sub now leads outside the project"),
         "{}{}",
         o.stdout,
         o.stderr
