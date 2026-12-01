@@ -46,14 +46,20 @@ pub fn find() -> std::result::Result<PathBuf, String> {
         .ok_or_else(|| format!("{KEEPER} is not on PATH"))
 }
 
-/// The keeper as a command: found, with shims off, its words kept to be said where it refuses.
-fn command(at: &Path, args: &[&str]) -> Command {
+/// How long doctor waits for the keeper's answer around `true`.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+
+/// The most of a keeper's words read back, from the end.
+const WORDS_READ: u64 = 4096;
+
+/// The keeper as a command: found, with shims off, its words where `words` sends them.
+fn command(at: &Path, args: &[&str], words: Stdio) -> Command {
     let mut c = Command::new(at);
     c.args(args)
         .env(crate::shims::ENV_OFF, "off")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(words);
     c
 }
 
@@ -83,32 +89,61 @@ fn args(n: u64, pid: Option<&str>) -> Vec<String> {
     a
 }
 
-/// Why the keeper ended: its exit, and the last line it said.
-fn ended_words(status: std::process::ExitStatus, child: &mut std::process::Child) -> String {
-    let mut said = String::new();
-    if let Some(mut e) = child.stderr.take() {
-        let _ = std::io::Read::read_to_string(&mut e, &mut said);
-    }
+/// How the keeper ended, with the last line it said.
+fn ended_words(how: &str, status: std::process::ExitStatus, said: &str) -> String {
     match said.trim().lines().last() {
-        Some(l) => format!("{KEEPER} ended at once ({status}): {l}"),
-        None => format!("{KEEPER} ended at once ({status})"),
+        Some(l) => format!("{KEEPER} {how} ({status}): {l}"),
+        None => format!("{KEEPER} {how} ({status})"),
     }
 }
 
-/// Whether a keeper may hold here: found, and not refused (it is run around `true`).
+/// The last of what a keeper said into `at` ([`WORDS_READ`] at most).
+fn said_in(at: &Path) -> String {
+    use std::io::{Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(at) else {
+        return String::new();
+    };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(WORDS_READ)));
+    let mut bytes = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut f, &mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Whether a keeper may hold in this session: found, and not refused when it is run around
+/// `true`, within [`ANSWER_LIMIT`].
 pub fn allowed_here() -> std::result::Result<(), String> {
     let at = find()?;
     let a = args(0, None);
     let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-    let mut child = command(&at, &refs)
+    let mut child = command(&at, &refs, Stdio::piped())
         .spawn()
         .map_err(|e| format!("{} could not be started: {e}", at.display()))?;
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + ANSWER_LIMIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "{KEEPER} did not answer in {} s, so lt could not tell whether it may hold",
+                    ANSWER_LIMIT.as_secs()
+                ));
+            }
+        }
+    };
     if status.success() {
-        Ok(())
-    } else {
-        Err(ended_words(status, &mut child).replace(" at once", ""))
+        return Ok(());
     }
+    let mut said = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut e, &mut said);
+    }
+    Err(ended_words("refused in this session", status, &said))
 }
 
 fn runnable(f: &Path) -> bool {
@@ -141,10 +176,10 @@ pub fn doctor(id: &'static str, c: &Config) -> Vec<Finding> {
             Finding::warn(
                 id,
                 format!(
-                    "the window {} has keep_awake set, and no keeper is to be had here ({why})",
+                    "the window {} has keep_awake set, and no keeper holds in this session ({why})",
                     w.name
                 ),
-                "the machine may sleep while its held runs go",
+                "the machine may sleep when idle while its held runs go (and a run started with nobody logged in may be refused where this session is not)",
             )
             .fix("put the keeper on PATH (on Linux, systemd's systemd-inhibit, inside an active session), or set keep_awake = false")
         })
@@ -156,13 +191,16 @@ pub fn doctor(id: &'static str, c: &Config) -> Vec<Finding> {
 /// (which gives the command no group of its own).
 pub fn after(
     mut word: crate::timer::LastWord,
-    n: u64,
+    (n, state): (u64, &Path),
     window: Option<String>,
 ) -> crate::timer::LastWord {
+    let words = super::run_dir(&super::dir_in(state), n)
+        .ok()
+        .map(|d| d.join("keeper.log"));
     Box::new(move || {
         let leave = word();
         if leave.is_none() {
-            keep(n, window.as_deref());
+            keep(n, window.as_deref(), words.as_deref());
         }
         leave
     })
@@ -170,22 +208,36 @@ pub fn after(
 
 /// The keeper started for the held run `n` of the window named (none where none is), watching
 /// this process (its starter), and said on standard error; or, where there is none to be had,
-/// that said. Never waited on.
-pub fn keep(n: u64, window: Option<&str>) {
+/// that said. Its words go to `words` (`keeper.log` in the run's directory, begun again at each
+/// start), never to a pipe it could outlive. Never waited on.
+pub fn keep(n: u64, window: Option<&str>, words: Option<&Path>) {
     let Some(window) = window else { return };
     let me = std::process::id().to_string();
     let started = find().and_then(|at| {
         let a = args(n, Some(&me));
         let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-        let mut child = command(&at, &refs)
+        let into = match words {
+            Some(w) => {
+                use std::os::unix::fs::OpenOptionsExt;
+                // write: the keeper's words, in the held run's own directory, the user's alone
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(w)
+                    .map_or_else(|_| Stdio::null(), Stdio::from)
+            }
+            None => Stdio::null(),
+        };
+        let mut child = command(&at, &refs, into)
             .spawn()
             .map_err(|e| format!("{} could not be started: {e}", at.display()))?;
         std::thread::sleep(LOOK_AFTER);
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(ended_words(status, &mut child));
+            let said = words.map(said_in).unwrap_or_default();
+            return Err(ended_words("ended at once", status, &said));
         }
-        // Its words are no longer read: it says nothing while it holds.
-        drop(child.stderr.take());
         Ok(child.id())
     });
     match started {

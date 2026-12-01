@@ -197,8 +197,12 @@ is the run's starter, which lives as long as the run goes, so the keeper ends by
 the run ends, a stop or a kill included (on Linux within a second or two). The run's log says
 which keeper holds it; or that it is not kept awake and why: another platform, the program not
 on `PATH`, or a keeper that refused at once (`systemd-inhibit` commonly does outside an active
-session, as for a unit's waiter while you are logged out). The run goes on either way, and `lt
-doctor` warns of such a window. It starts a program, so a
+session, as for a unit's waiter while you are logged out). What the keeper says goes to
+`keeper.log` in the run's directory. A keeper started at a terminal shares the run's
+foreground group, so it ends with the terminal's hangup (or a Ctrl-C), as the run does. The run
+goes on either way, and `lt doctor` warns of such a window: it runs the keeper around `true`
+(a few seconds at most), which answers for its own session; a run started with nobody logged
+in may still be refused. It starts a program, so a
 project's file not allowed sets it for nothing until `lt allow` ([trust](../trust.md)).
 
 - **One drain a window.** A second drain of the same window refuses, naming the first; a drain

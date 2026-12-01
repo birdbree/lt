@@ -375,7 +375,7 @@ fn start_claimed(
             real_root,
             Rc::clone(began),
         ),
-        n,
+        (n, state),
         keep,
     ));
     let (clock, at) = (t.clock.clone(), state.to_path_buf());
