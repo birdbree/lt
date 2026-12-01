@@ -725,6 +725,38 @@ mod held {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
 
+    /// Two holders at once under two configurations: exactly one holds, the other is refused.
+    #[test]
+    fn of_two_holders_under_two_configurations_one_holds() {
+        for round in 0..10 {
+            let p = project(NIGHT);
+            let file = p.path().join("linear-time.toml").display().to_string();
+            let kids: Vec<_> = [None, Some(file)]
+                .into_iter()
+                .map(|config| {
+                    let mut c = p.command(&["queue", "hold", "--for", "x", "ci", "--", "true"]);
+                    if let Some(f) = config {
+                        c.env("LINEAR_TIME_CONFIG", f);
+                    }
+                    c.stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped());
+                    c.spawn().unwrap()
+                })
+                .collect();
+            let outs: Vec<_> = kids
+                .into_iter()
+                .map(|k| k.wait_with_output().unwrap())
+                .collect();
+            let held = outs.iter().filter(|o| o.status.success()).count();
+            assert_eq!(held, 1, "round {round}: {outs:?}");
+            let refused = outs.iter().find(|o| !o.status.success()).unwrap();
+            assert!(
+                String::from_utf8_lossy(&refused.stderr).contains("were held under"),
+                "round {round}: {refused:?}"
+            );
+        }
+    }
+
     /// Two writers holding at once get a number each, never one between them.
     #[test]
     fn two_holders_at_once_take_two_numbers() {
