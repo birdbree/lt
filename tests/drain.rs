@@ -80,6 +80,15 @@ fn traced(name: &str) -> String {
     format!("echo {name} began >> trace; sleep 0.4; echo {name} ended >> trace")
 }
 
+/// A line that writes `NAME began`, waits (up to 10 s) until two runs have begun, then writes
+/// `NAME ended`: two runs side by side overlap whatever the machine's speed, and a run alone
+/// only waits out the bound.
+fn paired(name: &str) -> String {
+    format!(
+        "echo {name} began >> trace; i=0; while [ $(grep -c began trace) -lt 2 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; echo {name} ended >> trace"
+    )
+}
+
 /// A line that waits until the file `gate` is there, then writes `NAME ended` to `trace`.
 fn gated(name: &str) -> String {
     format!("while [ ! -e gate ]; do sleep 0.05; done; echo {name} ended >> trace")
@@ -180,7 +189,7 @@ fn at_once_two_runs_two_side_by_side_and_never_three() {
         "{NIGHT}at_once = 2\n[queue.classes.light]\nkinds = [\"ci\"]\nat_once = 4\n"
     ));
     for n in ["a", "b", "c"] {
-        hold(&p, n, &traced(n));
+        hold(&p, n, &paired(n));
     }
     let o = at(&p, IN_NIGHT, &["queue", "drain"]);
     assert_eq!(o.code, 0, "{}", o.stderr);
