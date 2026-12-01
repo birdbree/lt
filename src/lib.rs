@@ -25,6 +25,28 @@ pub fn test_var(name: &str) -> Option<std::ffi::OsString> {
     }
 }
 
+/// lt's own variables as a held run had them (`LINEAR_TIME_CONFIG`, `LINEAR_TIME_GROUP`,
+/// `LINEAR_TIME_DEPTH`; None: unset), given once by its starter over the process's: never set
+/// in the process's environment, which another thread could read while it changed.
+static OWN_VARS: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
+
+/// lt's own variables read as these, from now on, in this process (`lt run --held-run`).
+pub fn own_vars_as(vars: Vec<(String, Option<String>)>) {
+    let _ = OWN_VARS.set(vars);
+}
+
+/// One of lt's own variables as lt reads it: as a held run's starter gave it, else the
+/// process's; an empty value is unset.
+pub fn own_var(name: &str) -> Option<String> {
+    if let Some((_, v)) = OWN_VARS
+        .get()
+        .and_then(|vs| vs.iter().find(|(k, _)| k == name))
+    {
+        return v.clone().filter(|s| !s.is_empty());
+    }
+    std::env::var(name).ok().filter(|s| !s.is_empty())
+}
+
 // The clock and the stamps.
 pub mod clock;
 pub mod stamp;

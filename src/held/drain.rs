@@ -1,22 +1,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Starting held runs: `lt run --held-run N`, one run started by whoever claims it first, and
-//! `lt queue drain`, a window's runs started in their order, `at_once` at a time, each as
-//! `lt run --held-run N`.
+//! `lt queue drain`, a window's runs started in their order inside it, `at_once` at a time,
+//! each as `lt run --held-run N`.
 //!
 //! **One starter a run, by its claim.** Whoever starts a held run first makes its claim,
 //! `held/N/claim.json` (its process, when that process started, its host, when, and who: the
-//! drain of a window, or a person by hand), as a file linked into place without replacing, so
-//! the system gives it to one caller alone. The one refused starts nothing. The claim stays:
-//! it is what tells a later reader the run was started, and a drain that finds one whose
-//! process is gone with no `ended` ends the run as lost, once, and never starts it again. A
-//! claim made on another host (the state on a shared home) is never judged by a process of
-//! this one: such a run is left alone, and said so.
+//! drain of a window, or a person by hand), under the held runs' lock (`held/.lock`), which
+//! `cancel` takes too, and as a file linked into place without replacing: so of two starters
+//! one alone claims it, and of a cancel and a claim one always sees the other. The one refused
+//! starts nothing.
 //!
-//! **The child `lt run` writes the run's events** (`running`, then `ended` with its exit), so
-//! a run started by hand is recorded as one a drain started. It runs with the environment the
-//! run was held with (`env_for`), in its directory, and through the queue as any `lt run
-//! --queue` does; its start and run lines keep the held run's number, window, the minutes it
-//! was held and what it is for.
+//! **Its history says what came of it.** The starter writes `running` just before the command
+//! starts and `group` (its process group) as it has started, then `ended` with its exit. A
+//! start that does not reach the command says why in a `left` line: one that can never run
+//! where it was held (its directory now `outside` the checkout, or `gone`) is done; one that
+//! left the queue unrun (`leave`, `gave-up`), found `until` passed at its turn (`until`), or
+//! failed before its command (`failed`, with the error) sets its claim aside
+//! (`held/N/claims/K.json`) and is held again. A drain that finds a claim whose process is
+//! gone holds the run again where its command never started, and ends it as lost, once, where
+//! it did (it may have run), unless the command's group still runs. A claim made on another
+//! host is never judged by a process of this one: such a run is left alone, and said so.
+//!
+//! **What it runs with** is the run's own: its command gets the environment it was held with
+//! (`env_for`) over the starter's, given to the command and never set in lt's own; lt reads its
+//! own variables (the configuration, the group) as the run had them; the checkout's
+//! configuration is read for its root, never found from the run's directory, which is judged
+//! inside the checkout before it is entered and again once it has been.
 //!
 //! **What a drain trusts.** It reads from the project what any use reads, its configuration
 //! and its shims' definitions under the allow rule, and nothing else: the command, its
@@ -25,8 +34,10 @@
 //! the runs stay held. A drain under another `LINEAR_TIME_CONFIG` than the runs were held
 //! under is refused too.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -34,14 +45,18 @@ use serde_json::{Map, Value, json};
 
 use super::{Entry, State};
 use crate::bail;
-use crate::clock::Clock;
+use crate::clock::{Clock, Form};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::fsutil;
+use crate::name::{Name, of};
 use crate::queue::window::{Opening, Window};
+use crate::timer::Leave;
 
 const CLAIM: &str = "claim.json";
 const LOG: &str = "log";
+/// The `left` of a start that failed before its command: held again.
+const FAILED: &str = "failed";
 
 /// `held/N/claim.json`: who started the run, made once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -62,6 +77,23 @@ impl Claim {
             None => fsutil::pid_alive(i64::from(self.pid)),
         }
     }
+
+    /// Whether it still holds the run: its process lives, or it is another host's (never
+    /// judged by a process of this one).
+    pub fn holds(&self) -> bool {
+        self.host != fsutil::hostname() || self.lives()
+    }
+
+    /// `pid P on H, by W at T`, as a person reads who holds it.
+    fn words(&self, clock: &Clock) -> String {
+        format!(
+            "pid {} on {}, by {} at {}",
+            self.pid,
+            self.host,
+            by_words(&self.by),
+            clock.show(self.t, None)
+        )
+    }
 }
 
 fn run_dir(state: &Path, id: u64) -> Result<PathBuf> {
@@ -72,6 +104,32 @@ fn run_dir(state: &Path, id: u64) -> Result<PathBuf> {
 pub fn claim_of(state: &Path, id: u64) -> Option<Claim> {
     let text = std::fs::read_to_string(run_dir(state, id).ok()?.join(CLAIM)).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// The claim made, as a file linked into place without replacing: false where one is there.
+pub(super) fn take_claim(state: &Path, id: u64, claim: &Claim) -> Result<bool> {
+    let text = serde_json::to_vec(claim).map_err(|e| Error(e.to_string()))?;
+    fsutil::write_new(&run_dir(state, id)?.join(CLAIM), &text)
+}
+
+/// The claim set aside under the lock, so the run can be claimed again: kept as
+/// `claims/K.json` (the next K free) for whoever reads its history.
+fn set_claim_aside(state: &Path, id: u64) -> Result<()> {
+    let _lock = super::lock(state)?;
+    let dir = run_dir(state, id)?;
+    let Ok(text) = std::fs::read(dir.join(CLAIM)) else {
+        return Ok(());
+    };
+    let aside = dir.join("claims");
+    fsutil::make_dir(&aside)?;
+    let mut k: u64 = 1;
+    while !fsutil::write_new(
+        &Name::<of::Held>::checked(&k.to_string())?.file_in(&aside, ".json"),
+        &text,
+    )? {
+        k += 1;
+    }
+    fsutil::remove(&dir.join(CLAIM))
 }
 
 /// Who a run's `by` names, as a person reads it: `hand`, or `drain night` for `drain:night`.
@@ -108,8 +166,33 @@ fn test_point(point: &str) {
 /// `lt run --held-run N [--held-by drain:W]`: the held run started, by its claim; its exit.
 pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Result<i32> {
     let c = crate::config::load(true)?;
+    if c.queue.held_off {
+        bail!("runs are not held here: [queue.held] enabled = false, so none is started");
+    }
     let n = super::id_of(id)?;
-    let Some(e) = super::read(&c.state_dir, n)? else {
+    let state = crate::state::ensure(&c.root)?;
+    let by = by.unwrap_or("hand").to_string();
+    test_point("claim");
+    let e = claim(&c, &state, n, &by)?;
+    test_point("claimed");
+    // Claimed: whatever stops the start before its command runs is said in the run's history,
+    // and the run is held again (or left, where it can never run where it was held).
+    let began = Rc::new(Cell::new(false));
+    match start_claimed(&c, &state, &e, &by, ask, &began) {
+        Err(err) if !began.get() => {
+            let now = c.clock().map_or(0.0, |k| k.epoch());
+            not_started(&state, &e, &err.to_string(), now)?;
+            Err(err)
+        }
+        other => other,
+    }
+}
+
+/// The run claimed for this starter, under the held runs' lock: a run cancelled (or started)
+/// first is refused here, and `cancel` refuses one claimed here.
+fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<Entry> {
+    let _lock = super::lock(state)?;
+    let Some(e) = super::read(state, n)? else {
         bail!("no held run #{n} here (`lt queue held` lists them)");
     };
     if e.state.left_alone() {
@@ -120,19 +203,12 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         format!(
             "{} is claimed{}: one starter a run",
             e.tag(),
-            o.map_or_else(String::new, |o| format!(
-                " by pid {} on {}, started by {} at {}",
-                o.pid,
-                o.host,
-                by_words(&o.by),
-                clock.show(o.t, None)
-            ))
+            o.map_or_else(String::new, |o| format!(" by {}", o.words(&clock)))
         )
     };
     // Going, or claimed and not yet going: another starter has it.
-    if e.state == State::Running || (e.state == State::Held && claim_of(&c.state_dir, n).is_some())
-    {
-        bail!("{}", claimed(claim_of(&c.state_dir, n)));
+    if e.state == State::Running || (e.state == State::Held && claim_of(state, n).is_some()) {
+        bail!("{}", claimed(claim_of(state, n)));
     }
     if e.state != State::Held {
         bail!(
@@ -141,49 +217,74 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
             e.state.word()
         );
     }
-    let state = crate::state::ensure(&c.root)?;
-    let by = by.unwrap_or("hand").to_string();
     let me = std::process::id();
-    let claim = Claim {
+    let mine = Claim {
         pid: me,
         pid_start: fsutil::process_started(me),
         host: fsutil::hostname(),
         t: clock.epoch(),
-        by: by.clone(),
+        by: by.to_string(),
     };
-    let text = serde_json::to_vec(&claim).map_err(|e| Error(e.to_string()))?;
-    test_point("claim");
-    if !fsutil::write_new(&run_dir(&state, n)?.join(CLAIM), &text)? {
-        bail!("{}", claimed(claim_of(&state, n)));
+    if !take_claim(state, n, &mine)? {
+        bail!("{}", claimed(claim_of(state, n)));
     }
-    test_point("claimed");
+    Ok(e)
+}
+
+/// A start that failed after its claim and before its command: said in the run's history
+/// (`left`, why `failed`, with the error) and its claim set aside, so it is held for the next.
+fn not_started(state: &Path, e: &Entry, error: &str, now: f64) -> Result<()> {
+    set_claim_aside(state, e.run.id)?;
+    let mut more = Map::new();
+    more.insert("why".into(), json!(FAILED));
+    more.insert("error".into(), json!(error));
+    super::event_with(state, e.run.id, "left", now, None, more)
+}
+
+/// The claimed run started: its directory judged and entered, its configuration read, its
+/// command run through the queue with the environment it was held with; its exit.
+fn start_claimed(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+    by: &str,
+    ask: crate::queue::Ask,
+    began: &Rc<Cell<bool>>,
+) -> Result<i32> {
     let run = &e.run;
-    let dir = match where_to_run(&c, &state, &e)? {
+    let dir = match where_to_run(c, state, e)? {
         Ok(d) => d,
-        Err(why) => bail!("{why}: not run"),
+        Err(why) => {
+            eprintln!("lt: {why}: not run");
+            return Ok(2);
+        }
     };
     test_point("enter");
-    // The environment it was held with, over this one; then its directory.
-    let shims = state.join("shims");
-    for (k, v) in super::env_for(run, Some(&shims)) {
-        // SAFETY: no thread of lt's runs yet (none is started before a run's command), so
-        // nothing reads the environment while it is changed.
-        unsafe {
-            match v {
-                Some(v) => std::env::set_var(&k, v),
-                None => std::env::remove_var(&k),
-            }
-        }
-    }
-    // The checkout's own configuration, read from its root under the configuration the run was
-    // held with: never one found from the run's directory.
-    std::env::set_current_dir(&c.root).map_err(|x| crate::error::io(&c.root, &x))?;
-    let mut t = crate::timer::Timer::new(crate::config::load(true)?)?;
+    // lt's own variables as the run had them, given once and never set in the process's
+    // environment; the checkout's own configuration read for its root under them, never one
+    // found from the run's directory.
+    crate::own_vars_as(
+        super::env_for(run, None)
+            .into_iter()
+            .filter(|(k, _)| k.starts_with("LINEAR_TIME_"))
+            .collect(),
+    );
+    let conf = crate::config::load_at(&c.root, true)?;
+    let real_root =
+        std::fs::canonicalize(&conf.root).map_err(|x| crate::error::io(&conf.root, &x))?;
     std::env::set_current_dir(&dir).map_err(|x| crate::error::io(&dir, &x))?;
+    // Judged again where it now stands: a part of its path made a link between the judging and
+    // the entering is caught here.
+    if !stands_inside(&real_root) {
+        let why = leave_for_good(c, state, e, "outside", true)?;
+        eprintln!("lt: {why}: not run");
+        return Ok(2);
+    }
+    let mut t = crate::timer::Timer::new(conf)?;
     t.queue_ask = ask;
     let now = t.clock.epoch();
     let mut held = Map::new();
-    held.insert("held".into(), json!(n));
+    held.insert("held".into(), json!(run.id));
     held.insert("window".into(), json!(run.window));
     held.insert(
         "held_minutes".into(),
@@ -194,10 +295,47 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         json!(crate::timer::log::redact_words(&run.for_, &c.log.redact)),
     );
     t.held = held;
-    let mut more = Map::new();
-    more.insert("pid".into(), json!(me));
-    super::event_with(&state, n, "running", now, Some(&by_words(&by)), more)?;
-    let began = Instant::now();
+    t.starter.env = super::env_for(run, Some(&state.join("shims")));
+    // A drain's run starts inside its window's opening, or not at all: `until` is read again at
+    // its turn, however long it waited in the queue. One started by hand starts when asked.
+    let opening = by
+        .strip_prefix("drain:")
+        .and_then(|_| t.config.queue.windows.get(&run.window))
+        .and_then(|w| w.opening(&t.clock, now))
+        .filter(|o| o.open <= now);
+    let (clock, at, n) = (t.clock.clone(), state.to_path_buf(), run.id);
+    let (who, going) = (by_words(by), Rc::clone(began));
+    t.starter.before = Some(Box::new(move || {
+        if opening.is_some_and(|o| clock.epoch() > o.until) {
+            return Some(Leave::again("until"));
+        }
+        if !stands_inside(&real_root) {
+            return Some(Leave {
+                why: "outside",
+                code: 2,
+                error: None,
+            });
+        }
+        let mut more = Map::new();
+        more.insert("pid".into(), json!(std::process::id()));
+        if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {
+            return Some(Leave {
+                why: FAILED,
+                code: 1,
+                error: Some(err.to_string()),
+            });
+        }
+        going.set(true);
+        None
+    }));
+    let (clock, at) = (t.clock.clone(), state.to_path_buf());
+    t.starter.group = Some(Box::new(move |pgid, pgid_start| {
+        let mut more = Map::new();
+        more.insert("pgid".into(), json!(pgid));
+        more.insert("pgid_start".into(), json!(pgid_start));
+        let _ = super::event_with(&at, n, "group", clock.epoch(), None, more);
+    }));
+    let began_at = Instant::now();
     let code = t.run(
         Some(&run.kind),
         &run.argv,
@@ -205,15 +343,45 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         None,
         crate::timer::Speech::Stdout,
     );
+    if let Some(left) = t.starter.left.take() {
+        if left.why == "outside" {
+            // Its `left` line is the timer's, written as it left.
+            let why = leave_for_good(c, state, e, "outside", false)?;
+            eprintln!("lt: {why}: not run");
+            return Ok(code);
+        }
+        set_claim_aside(state, n)?;
+        let mut more = Map::new();
+        more.insert("why".into(), json!(left.why));
+        if let Some(o) = opening {
+            more.insert("opening".into(), json!(o.open));
+        }
+        if let Some(err) = left.error {
+            more.insert("error".into(), json!(err));
+        }
+        super::event_with(state, n, "left", t.clock.epoch(), None, more)?;
+        eprintln!(
+            "lt: {} left the queue unrun ({}): held for the next opening",
+            e.tag(),
+            left.why
+        );
+        return Ok(code);
+    }
     let mut more = Map::new();
     more.insert("exit".into(), json!(code));
     more.insert(
         "minutes".into(),
-        json!((began.elapsed().as_secs_f64() / 60.0 * 1000.0).round() / 1000.0),
+        json!((began_at.elapsed().as_secs_f64() / 60.0 * 1000.0).round() / 1000.0),
     );
-    super::event_with(&state, n, "ended", clock.epoch(), None, more)?;
+    super::event_with(state, n, "ended", t.clock.epoch(), None, more)?;
     test_point("ended");
     Ok(code)
+}
+
+/// Whether the working directory, as the system resolves it, lies under the root's own
+/// resolved path.
+fn stands_inside(real_root: &Path) -> bool {
+    std::env::current_dir().is_ok_and(|here| here.starts_with(real_root))
 }
 
 /// Where a held run would run now, or why it will not: a directory that leads out of the
@@ -224,25 +392,37 @@ fn where_to_run(
     state: &Path,
     e: &Entry,
 ) -> Result<std::result::Result<PathBuf, String>> {
-    let (why, words) = match super::run_dir_of(&c.root, &e.run)? {
+    let why = match super::run_dir_of(&c.root, &e.run)? {
         super::RunDir::At(d) => return Ok(Ok(d)),
-        super::RunDir::Outside => ("outside", "now leads outside the project"),
-        super::RunDir::Gone => ("gone", "is gone"),
+        super::RunDir::Outside => "outside",
+        super::RunDir::Gone => "gone",
     };
-    let clock = c.clock()?;
-    let now = clock.epoch();
+    Ok(Err(leave_for_good(c, state, e, why, true)?))
+}
+
+/// A run that can never run where it was held, ended (`left`, why `outside` or `gone`, in its
+/// history and the record); what is said of it.
+fn leave_for_good(c: &Config, state: &Path, e: &Entry, why: &str, line: bool) -> Result<String> {
+    let words = if why == "gone" {
+        "is gone"
+    } else {
+        "now leads outside the project"
+    };
+    let now = c.clock()?.epoch();
     let mut more = Map::new();
     more.insert("why".into(), json!(why));
     super::event_with(state, e.run.id, "left", now, None, more)?;
-    let line = json!({"event": "left", "kind": e.run.kind, "class": Value::Null, "group": e.run.group,
-        "why": why, "waited_minutes": ((now - e.run.added) / 60.0 * 100.0).round() / 100.0,
-        "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
-    crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
-    Ok(Err(format!(
+    if line {
+        let line = json!({"event": "left", "kind": e.run.kind, "class": Value::Null, "group": e.run.group,
+            "why": why, "waited_minutes": ((now - e.run.added) / 60.0 * 100.0).round() / 100.0,
+            "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
+        crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
+    }
+    Ok(format!(
         "{} left: its directory {} {words}; hold it again from where it should run",
         e.tag(),
         e.run.dir
-    )))
+    ))
 }
 
 /// `lt queue log N`: a held run's output, as its drain kept it.
@@ -255,9 +435,16 @@ pub fn cmd_log(c: &Config, id: &str) -> Result<()> {
             let _ = std::io::stdout().write_all(&b);
             Ok(())
         }
-        Err(_) => bail!(
-            "#{n} has no output kept: a drain keeps a run's output; one started by hand writes it where it was started"
-        ),
+        Err(_) => match claim_of(&c.state_dir, n) {
+            Some(cl) if cl.by == "hand" => bail!(
+                "#{n} was started by hand at {} (pid {}): its output went where it was started, and is not kept",
+                c.clock()?.show(cl.t, Some(Form::Datetime)),
+                cl.pid
+            ),
+            _ => bail!(
+                "#{n} has no output kept: a drain keeps a run's output; one started by hand writes it where it was started"
+            ),
+        },
     }
 }
 
@@ -272,8 +459,17 @@ fn changed_since_allowed(c: &Config) -> Result<()> {
     Ok(())
 }
 
+/// What came of draining one window.
+enum Drained {
+    /// Drained; whether a run failed.
+    Done(bool),
+    /// Another drain holds it: its pid, as it wrote it.
+    Held(String),
+}
+
 /// `lt queue drain [--window W]`: each window's held runs (or the one named), started in
-/// their order inside it; 1 where a run failed.
+/// their order inside it; 1 where a run failed. A window another drain holds is refused where
+/// it was named, and passed over, said, where every window is drained.
 pub fn cmd_drain(c: &Config, only: Option<&str>) -> Result<i32> {
     if c.queue.held_off {
         bail!("runs are not held here: [queue.held] enabled = false, so none is drained");
@@ -288,7 +484,19 @@ pub fn cmd_drain(c: &Config, only: Option<&str>) -> Result<i32> {
     };
     let mut failed = false;
     for w in ws {
-        failed |= drain_window(c, &state, w, &clock)?;
+        match drain_window(c, &state, w, &clock)? {
+            Drained::Done(f) => failed |= f,
+            Drained::Held(pid) if only.is_some() => {
+                bail!(
+                    "the window {} is being drained by pid {pid}: one drain a window",
+                    w.name
+                );
+            }
+            Drained::Held(pid) => eprintln!(
+                "lt: skipped the window {}: it is being drained by pid {pid}",
+                w.name
+            ),
+        }
     }
     Ok(i32::from(failed))
 }
@@ -301,26 +509,86 @@ fn passed(w: &Window, clock: &Clock, now: f64) -> Option<Opening> {
         .max_by(|a, b| a.until.total_cmp(&b.until))
 }
 
-/// One window drained under its lock; whether a run failed.
-fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<bool> {
+/// Whether a held run left the queue unrun in this opening, by a drain's start (`until`,
+/// `leave`, `gave-up`): it waits for the next opening, and no drain of this one starts it.
+fn left_in(e: &Entry, o: Opening) -> bool {
+    let opening = json!(o.open);
+    e.events.last().is_some_and(|ev| {
+        ev.event == "left"
+            && ev.more.get("why").and_then(Value::as_str) != Some(FAILED)
+            && ev.more.get("opening") == Some(&opening)
+    })
+}
+
+/// A run whose starter is gone, as a drain finds it: one whose command never started is held
+/// again (its claim set aside, `left` why `failed`), so it runs once; one whose command started
+/// and has no `ended` is left alone while its process group still runs, and ended as lost,
+/// once, after (it may have run, so it is never run again).
+fn settle_gone(state: &Path, e: &Entry, cl: &Claim, now: f64) -> Result<()> {
+    let started = e
+        .events
+        .iter()
+        .rev()
+        .find(|ev| ev.event != "group")
+        .is_some_and(|ev| ev.event == "running");
+    if !started {
+        let why = format!(
+            "its starter (pid {}) was gone before the command started",
+            cl.pid
+        );
+        not_started(state, e, &why, now)?;
+        println!("{}: {why}: held again", e.tag());
+        return Ok(());
+    }
+    let group = e.events.iter().rev().find(|ev| ev.event == "group");
+    let pgid = group
+        .and_then(|g| g.more.get("pgid"))
+        .and_then(Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok());
+    let pgid_start = group
+        .and_then(|g| g.more.get("pgid_start"))
+        .and_then(Value::as_u64);
+    if let Some(p) = pgid {
+        let lives = match pgid_start {
+            Some(was) => fsutil::process_started(p) == Some(was),
+            None => fsutil::pid_alive(i64::from(p)),
+        };
+        if lives {
+            println!(
+                "{}: its starter is gone; its command still runs (group {p}): left alone",
+                e.tag()
+            );
+            return Ok(());
+        }
+    }
+    let mut more = Map::new();
+    more.insert("exit".into(), Value::Null);
+    more.insert("lost".into(), json!(true));
+    super::event_with(state, e.run.id, "ended", now, None, more)?;
+    println!(
+        "{} ended as lost: its starter (pid {}) is gone; it is not started again",
+        e.tag(),
+        cl.pid
+    );
+    Ok(())
+}
+
+/// One window drained under its lock.
+fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<Drained> {
     let drains = super::dir_in(state).join("drain");
     fsutil::make_dir(&drains)?;
-    let name = crate::name::Name::<crate::name::of::Window>::checked(&w.name)?;
+    let name = Name::<of::Window>::checked(&w.name)?;
     let lock_at = name.file_in(&drains, ".lock");
     let pid_at = name.file_in(&drains, ".pid");
     let Some(_lock) = fsutil::Lock::take(&lock_at, Duration::ZERO)? else {
         let pid = std::fs::read_to_string(&pid_at).unwrap_or_default();
-        bail!(
-            "the window {} is being drained by pid {}: one drain a window",
-            w.name,
-            pid.trim()
-        );
+        return Ok(Drained::Held(pid.trim().to_string()));
     };
     fsutil::write_by_rename(&pid_at, std::process::id().to_string().as_bytes())?;
     let now = clock.epoch();
     let mine = |e: &Entry| e.run.window == w.name;
     let mut alone = vec![];
-    // Runs started and not ended: going, lost, or another host's.
+    // Runs claimed and not ended: going, starting, lost, or another host's.
     for e in super::list(state)?.iter().filter(|e| mine(e)) {
         if e.state.left_alone() {
             alone.push(format!("left alone: {} ({})", e.tag(), e.state.word()));
@@ -339,15 +607,7 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<b
                 cl.host
             ));
         } else if !cl.lives() {
-            let mut more = Map::new();
-            more.insert("exit".into(), Value::Null);
-            more.insert("lost".into(), json!(true));
-            super::event_with(state, e.run.id, "ended", now, None, more)?;
-            println!(
-                "{} ended as lost: its starter (pid {}) is gone; it is not started again",
-                e.tag(),
-                cl.pid
-            );
+            settle_gone(state, e, &cl, now)?;
         }
     }
     let startable = |state: &Path| -> Result<Vec<Entry>> {
@@ -381,11 +641,85 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<b
     for l in alone {
         println!("{l}");
     }
-    Ok(failed)
+    Ok(Drained::Done(failed))
+}
+
+/// What came of one run the drain started, read from its history once its starter has
+/// exited, said; whether it failed. A run another starter claimed meanwhile was not started
+/// here, and is no failure; one that left the queue unrun is held for the next opening.
+fn said_after(
+    state: &Path,
+    id: u64,
+    child: u32,
+    code: i32,
+    took: Duration,
+    clock: &Clock,
+) -> Result<bool> {
+    let Some(e) = super::read(state, id)? else {
+        println!("#{id} is gone from the held runs");
+        return Ok(true);
+    };
+    let cl = claim_of(state, id);
+    if let Some(cl) = cl.as_ref().filter(|cl| cl.pid != child) {
+        println!("{} not started: claimed by {}", e.tag(), cl.words(clock));
+        return Ok(false);
+    }
+    let last = e.events.iter().rev().find(|ev| ev.event != "group");
+    let why = last
+        .filter(|ev| ev.event == "left")
+        .and_then(|ev| ev.more.get("why"))
+        .and_then(Value::as_str);
+    match (last.map(|ev| ev.event.as_str()), why) {
+        (Some("ended"), _) => {
+            let exit = last
+                .and_then(|ev| ev.more.get("exit"))
+                .and_then(Value::as_i64)
+                .unwrap_or(i64::from(code));
+            println!(
+                "{} ended {}: exit {exit}, took {}",
+                e.tag(),
+                clock.show(clock.epoch(), None),
+                crate::clock::duration(took.as_secs_f64() / 60.0, false)
+            );
+            Ok(exit != 0)
+        }
+        (Some("left"), Some(FAILED)) => {
+            let error = last
+                .and_then(|ev| ev.more.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            println!("{} not started: {error}; held for the next start", e.tag());
+            Ok(true)
+        }
+        (Some("left"), Some(w)) if super::AGAIN.contains(&w) => {
+            println!(
+                "{} left the queue unrun ({w}): held for the next opening",
+                e.tag()
+            );
+            Ok(false)
+        }
+        (Some("left"), Some(w)) => {
+            println!(
+                "{} left ({w}): it is not run (`lt queue show {id}`)",
+                e.tag()
+            );
+            Ok(true)
+        }
+        _ => {
+            // Its starter exited without a word in the history (killed, say).
+            if let Some(cl) = cl.filter(|cl| !cl.holds()) {
+                settle_gone(state, &e, &cl, clock.epoch())?;
+            } else {
+                println!("{} not started: exit {code}", e.tag());
+            }
+            Ok(true)
+        }
+    }
 }
 
 /// The window's runs started in their order, `at_once` at a time, until none is left or
-/// `until` passes; whether one failed.
+/// `until` passes; whether one failed. Past `until`, each run still held is said and keeps one
+/// `left` for the opening.
 fn run_window(
     conf: &Config,
     state: &Path,
@@ -403,18 +737,12 @@ fn run_window(
         let mut i = 0;
         while i < going.len() {
             if let Ok(Some(st)) = going[i].1.try_wait() {
-                let (e, _, began) = going.remove(i);
+                let (e, child, began) = going.remove(i);
                 let code = st.code().unwrap_or_else(|| {
                     use std::os::unix::process::ExitStatusExt;
                     128 + st.signal().unwrap_or(0)
                 });
-                failed |= code != 0;
-                println!(
-                    "{} ended {}: exit {code}, took {}",
-                    e.tag(),
-                    clock.show(clock.epoch(), None),
-                    crate::clock::duration(began.elapsed().as_secs_f64() / 60.0, false)
-                );
+                failed |= said_after(state, e.run.id, child.id(), code, began.elapsed(), clock)?;
             } else {
                 i += 1;
             }
@@ -427,6 +755,7 @@ fn run_window(
                     && e.state == State::Held
                     && !started.contains(&e.run.id)
                     && claim_of(state, e.run.id).is_none()
+                    && !left_in(e, open)
             });
             if let Some(e) = next {
                 if let Err(why) = where_to_run(conf, state, &e)? {
@@ -467,29 +796,29 @@ fn run_window(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Past `until` with runs left: said, and kept for the next opening.
+    // Past `until` with runs left: each said, and kept once for this opening.
     let now = clock.epoch();
     if now > open.until {
         for e in super::list(state)?
             .iter()
             .filter(|e| e.run.window == w.name && e.state == State::Held)
+            .filter(|e| claim_of(state, e.run.id).is_none())
         {
-            println!("left for the next opening: {} (until passed)", e.tag());
+            left_until(conf, state, e, open, now)?;
         }
     }
     Ok(failed)
 }
 
 /// A run its window's `until` passed while it was held: said, and one `left` line (and event)
-/// for that opening, however often it is said.
+/// for that opening, however often it is said; none where it already left in that opening.
 fn left_until(c: &Config, state: &Path, e: &Entry, prev: Opening, now: f64) -> Result<()> {
     println!("left for the next opening: {} (until passed)", e.tag());
     let opening = json!(prev.open);
-    if e.events.iter().any(|ev| {
-        ev.event == "left"
-            && ev.more.get("why").and_then(Value::as_str) == Some("until")
-            && ev.more.get("opening") == Some(&opening)
-    }) {
+    if e.events
+        .iter()
+        .any(|ev| ev.event == "left" && ev.more.get("opening") == Some(&opening))
+    {
         return Ok(());
     }
     let mut more = Map::new();

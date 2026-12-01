@@ -1023,9 +1023,9 @@ fn a_held_run_that_leaves_the_queue_unrun_stays_held() {
 #[test]
 fn a_drain_that_reaches_until_keeps_each_run_left() {
     let p = project(NIGHT);
-    hold(&p, "long", &format!("sleep 4; {}", traced("long")));
+    hold(&p, "long", &format!("sleep 5; {}", traced("long")));
     hold(&p, "after", &traced("after"));
-    let now = format!("2031-03-05T08:29:58Z~{}", system_now());
+    let now = format!("2031-03-05T08:29:57Z~{}", system_now());
     let o = finish(spawn(&p, &now, &["queue", "drain"]));
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert!(
@@ -1184,7 +1184,19 @@ fn a_drain_of_every_window_skips_one_being_drained_and_says_so() {
     let p = project(&format!(
         "{NIGHT}[queue.windows.zz]\nfrom = \"00:00\"\nuntil = \"06:00\"\n[queue.classes.light]\nkinds = [\"ci\"]\nat_once = 4\n"
     ));
-    hold(&p, "held open", &gated("night"));
+    p.ok(&[
+        "queue",
+        "hold",
+        "--window",
+        "night",
+        "--for",
+        "held open",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        &gated("night"),
+    ]);
     p.ok(&[
         "queue",
         "hold",

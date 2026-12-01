@@ -100,6 +100,12 @@ pub fn env_for(run: &Held, shims: Option<&Path>) -> Vec<(String, Option<String>)
     out
 }
 
+/// The reasons of a `left` that keep a run held: it did not run, and may at its window's next
+/// opening (its turn came past `until`, or `until` passed while it was held; taken out of the
+/// queue, or given up waiting there; its start failed before its command). The others
+/// (`outside`, `gone`) end it: it can never run where it was held.
+pub const AGAIN: &[&str] = &["until", "leave", "gave-up", "failed"];
+
 /// One change of a held run's state: `events.jsonl`'s line.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Event {
@@ -107,8 +113,9 @@ pub struct Event {
     pub t: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// What else the event says (`running`'s `pid`; `ended`'s `exit`, `minutes` and `lost`;
-    /// `left`'s `why` and `opening`), kept whole so a reader passes nothing over.
+    /// What else the event says (`running`'s `pid`; `group`'s `pgid` and `pgid_start`;
+    /// `ended`'s `exit`, `minutes` and `lost`; `left`'s `why`, `opening` and `error`), kept
+    /// whole so a reader passes nothing over.
     #[serde(default, flatten)]
     pub more: serde_json::Map<String, serde_json::Value>,
 }
@@ -126,7 +133,7 @@ pub enum State {
     Ended,
     /// Stopped while it ran.
     Stopped,
-    /// Left without running, for a reason that ends it (`left` but `why: "until"`).
+    /// Left without running, for a reason that ends it (`outside`, `gone`: not in [`AGAIN`]).
     Left,
     /// A later lt's run set aside by a person (`cancel --force`): done, as far as this lt goes.
     SetAside,
@@ -207,7 +214,8 @@ impl Entry {
 
 /// The state's events folded: the last wins. An event this lt does not know (a later one's)
 /// makes it [`State::Unknown`], so this lt leaves the run alone. `retried` holds it again;
-/// `left` with `why: "until"` keeps it held for the window's next opening.
+/// `left` with a reason in [`AGAIN`] keeps it held; `group` (its command's process group, after
+/// `running`) changes nothing.
 pub fn state_of(events: &[Event]) -> State {
     let mut s = State::Held;
     for e in events {
@@ -217,7 +225,15 @@ pub fn state_of(events: &[Event]) -> State {
             "running" => State::Running,
             "ended" => State::Ended,
             "stopped" => State::Stopped,
-            "left" if e.more.get("why").and_then(|w| w.as_str()) == Some("until") => s,
+            "left"
+                if e.more
+                    .get("why")
+                    .and_then(|w| w.as_str())
+                    .is_some_and(|w| AGAIN.contains(&w)) =>
+            {
+                State::Held
+            }
+            "group" => s,
             "left" => State::Left,
             "set-aside" => State::SetAside,
             other => State::Unknown(other.to_string()),
@@ -325,15 +341,17 @@ pub fn held_under(state_dir: &Path) -> Option<Option<String>> {
     serde_json::from_str::<Under>(&text).ok().map(|u| u.config)
 }
 
-/// The lock a hold takes over its two steps, which configuration and then the run
-/// (`held/.lock`): so of two holders under two configurations exactly one holds, and the
-/// record is never replaced while a run held under it is being made. The system lets it go
-/// when its holder exits or dies.
+/// The held runs' lock (`held/.lock`), taken for a step that must see every other whole: a
+/// hold's two steps, which configuration and then the run (so of two holders under two
+/// configurations exactly one holds, and the record is never replaced while a run held under
+/// it is being made); a starter's claim with its reading of the state, and a `cancel` (so one
+/// always sees the other); a claim set aside. The system lets it go when its holder exits or
+/// dies.
 pub fn lock(state_dir: &Path) -> Result<fsutil::Lock> {
     let wait = std::time::Duration::from_secs(30);
     fsutil::Lock::take(&dir_in(state_dir).join(".lock"), wait)?.ok_or_else(|| {
         Error(
-            "another lt has been holding a run in this checkout for 30 s and still is: try again"
+            "another lt has held this checkout's held runs (held/.lock) for 30 s and still does: try again"
                 .into(),
         )
     })

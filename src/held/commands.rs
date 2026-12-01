@@ -384,6 +384,12 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
         if let Some(w) = ev.more.get("why").and_then(serde_json::Value::as_str) {
             more.push(format!("why: {w}"));
         }
+        if let Some(x) = ev.more.get("error").and_then(serde_json::Value::as_str) {
+            more.push(words(c, x));
+        }
+        if let Some(g) = ev.more.get("pgid") {
+            more.push(format!("process group {g}"));
+        }
         let more = if more.is_empty() {
             String::new()
         } else {
@@ -439,6 +445,34 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result
     if let State::Later(_) = e.state {
         bail!("{} is {}", e.tag(), e.state.alone_words());
     }
+    let clock = c.clock()?;
+    let state = crate::state::ensure(&c.root)?;
+    // Under the lock a starter claims by: a run claimed first is not cancelled, and a starter
+    // let go after this sees it cancelled.
+    let _lock = super::lock(&state)?;
+    let e = entry(c, id)?;
+    let claim = super::drain::claim_of(&state, e.run.id);
+    let starter = claim.as_ref().map_or_else(String::new, |cl| {
+        format!(
+            " (pid {} on {}, started by {} at {})",
+            cl.pid,
+            cl.host,
+            cl.by.replacen(':', " ", 1),
+            clock.show(cl.t, None)
+        )
+    });
+    if e.state == State::Running {
+        bail!(
+            "{} is running{starter}: it is not cancelled; stopping that process stops it",
+            e.tag()
+        );
+    }
+    if e.state == State::Held && claim.as_ref().is_some_and(super::drain::Claim::holds) {
+        bail!(
+            "{} is starting{starter}: it is not cancelled; stopping that process stops it",
+            e.tag()
+        );
+    }
     if e.state != State::Held {
         bail!(
             "{} is {}, not held: nothing to cancel",
@@ -446,8 +480,6 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result
             e.state.word()
         );
     }
-    let clock = c.clock()?;
-    let state = crate::state::ensure(&c.root)?;
     super::event(&state, e.run.id, "cancelled", clock.epoch(), by)?;
     println!("{} cancelled: it will not run", e.tag());
     Ok(())

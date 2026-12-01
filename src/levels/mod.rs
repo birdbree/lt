@@ -195,8 +195,8 @@ fn trust_file() -> Option<PathBuf> {
 
 /// The project's file and the directories' between it and `start`, the farther first.
 fn walk(start: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
-    if let Some(named) = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty()) {
-        let p = expand(&named.to_string_lossy());
+    if let Some(named) = crate::own_var(ENV_CONFIG) {
+        let p = expand(&named);
         if !p.is_file() {
             bail!("{ENV_CONFIG} names {}, which is not a file", p.display());
         }
@@ -235,7 +235,7 @@ fn walk(start: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
 /// for only to say where it is: never read for a key. None where a project was found, where
 /// `LINEAR_TIME_CONFIG` names one, or where the search met no repository's top.
 pub fn project_above_top(start: &Path) -> Option<PathBuf> {
-    if std::env::var_os(ENV_CONFIG).is_some_and(|v| !v.is_empty()) {
+    if crate::own_var(ENV_CONFIG).is_some() {
         return None;
     }
     if walk(start).ok()?.0.is_some() {
@@ -280,8 +280,8 @@ pub fn above_top_said(start: &Path) -> Option<String> {
 /// directory), made absolute from the working directory without following a link: how a record
 /// of it is kept and compared. None where it is unset or empty.
 pub fn named_config() -> Option<PathBuf> {
-    let v = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty())?;
-    let p = expand(&v.to_string_lossy());
+    let v = crate::own_var(ENV_CONFIG)?;
+    let p = expand(&v);
     Some(normal(&std::path::absolute(&p).unwrap_or(p)))
 }
 

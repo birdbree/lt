@@ -159,7 +159,8 @@ pub(super) enum Cmd {
         /// drain does for each of a window's runs)
         #[arg(long, value_name = "N", hide = true, conflicts_with_all = ["kind", "units", "note", "stamp"])]
         held_run: Option<String>,
-        /// Who starts it (`drain:WINDOW`); a person, where not given
+        /// The drain's own: which drain starts it (`drain:WINDOW`), kept in its history, which
+        /// then reads that its window's `until` holds for it; not given, a person by hand
         #[arg(long, value_name = "WHO", hide = true, requires = "held_run")]
         held_by: Option<String>,
         /// The command, after --
