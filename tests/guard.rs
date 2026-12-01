@@ -248,6 +248,43 @@ fn writes_go_through_fsutil() {
     );
 }
 
+/// lt's own variables that a held run's starter gives over the process's
+/// (`LINEAR_TIME_CONFIG`, `LINEAR_TIME_GROUP`, `LINEAR_TIME_DEPTH`) are read through
+/// `crate::own_var` alone, which `src/lib.rs` keeps: a read past it would see the starter's
+/// value, not the run's, and decide by it (which configuration is named, and so trusted).
+#[test]
+fn lts_own_variables_are_read_through_own_var_alone() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    sources(&src, &mut files);
+    assert!(files.len() > 10, "the source is found");
+    let own = [
+        "ENV_CONFIG",
+        "LINEAR_TIME_CONFIG",
+        "LINEAR_TIME_GROUP",
+        "LINEAR_TIME_DEPTH",
+    ];
+    let mut found = vec![];
+    for f in files {
+        if f == src.join("lib.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        for (n, line) in outside_tests(&text) {
+            if (line.contains("env::var(") || line.contains("env::var_os("))
+                && own.iter().any(|v| line.contains(v))
+            {
+                found.push(format!("{}:{n}: {}", f.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "lt's own variables read past `crate::own_var`:\n{}",
+        found.join("\n")
+    );
+}
+
 /// A writing function imported by name (in braces or alone, over several lines) or a file
 /// opened by `File::options` is found as `fs::write` is.
 #[test]

@@ -140,7 +140,9 @@ fn by_words(by: &str) -> String {
 /// A test's point in a start (debug builds alone, as the record's own kill points are):
 /// `LT_TEST_HELD_STOP=<point>` stops the starter dead there, as a kill would;
 /// `LT_TEST_HELD_PAUSE=<point>:<file>` makes `<file>.ready` and waits there (a minute at most)
-/// until `<file>` is made, so a test can change the world between two steps.
+/// until `<file>` is made, so a test can change the world between two steps. The points:
+/// `claim` (before the lock), `read` (under it, the state read and the claim not yet taken),
+/// `claimed`, `enter` (the directory judged, not yet entered), `ended`.
 fn test_point(point: &str) {
     if crate::test_var("LT_TEST_HELD_STOP").is_some_and(|v| v == point) {
         std::process::exit(9);
@@ -217,6 +219,8 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<Entry> {
             e.state.word()
         );
     }
+    // Between the state read and the claim taken: the lock is what keeps a cancel out of here.
+    test_point("read");
     let me = std::process::id();
     let mine = Claim {
         pid: me,
@@ -225,6 +229,12 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<Entry> {
         t: clock.epoch(),
         by: by.to_string(),
     };
+    // Two guards, each covering the other: the lock over the read and the claim (which alone
+    // orders a claim against a cancel), and the claim made without replacing (which alone keeps
+    // one starter where the lock is not had, an older or a later lt's). With either gone the
+    // other still keeps one starter a run (`two_starters_let_go_together_run_it_once` fails only
+    // with both gone); `a_cancel_let_in_between_the_read_and_the_claim_waits_and_is_refused`
+    // pins the lock, and the unit test `a_claim_in_the_way_refuses_another` the claim.
     if !take_claim(state, n, &mine)? {
         bail!("{}", claimed(claim_of(state, n)));
     }

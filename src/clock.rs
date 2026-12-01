@@ -15,9 +15,9 @@ use crate::error::Result;
 
 pub const FAKE: &str = "LINEAR_TIME_FAKE_NOW";
 /// The tests' own clock, read in a debug build alone (`crate::test_var`), with no guard. A
-/// time alone stands it still; `TIME~EPOCH` sets it going: it read `TIME` when the system's
-/// clock read `EPOCH` (seconds), and moves with the system's from there, the same in every
-/// process given it (a drain and the runs it starts).
+/// time stands it still; `@FILE` makes it read the time written in `FILE` each time it is read,
+/// so a test moves it, between two steps, for every process given it (a drain and the runs it
+/// starts).
 pub const TEST: &str = "LINEAR_TIME_TEST_NOW";
 
 /// The public fake clock's time, where it is set: while it is, nothing is sent to a tracker
@@ -55,8 +55,8 @@ impl Form {
 pub struct Clock {
     tz: TimeZone,
     fixed: Option<Timestamp>,
-    /// Seconds added to the system's time: the tests' clock set going (`TIME~EPOCH`).
-    shift: f64,
+    /// The file the tests' clock is read from (`@FILE`), each time it is read.
+    file: Option<String>,
 }
 
 impl Clock {
@@ -73,15 +73,14 @@ impl Clock {
             None => TimeZone::system(),
         };
         let test = crate::test_var(TEST).map(|v| v.to_string_lossy().into_owned());
-        if let Some((at, epoch)) = test.as_deref().and_then(|t| t.split_once('~')) {
-            let Ok(then) = epoch.parse::<f64>() else {
-                bail!("{TEST} is set to {at}~{epoch:?}: the system's time after `~` is seconds");
+        if let Some(file) = test.as_deref().and_then(|t| t.strip_prefix('@')) {
+            let Ok(at) = std::fs::read_to_string(file) else {
+                bail!("{TEST} names {file:?} (`@FILE`), which cannot be read");
             };
-            let shift = to_epoch(parse_moment(at, &tz)?) - then;
             return Ok(Clock {
+                fixed: Some(parse_moment(at.trim(), &tz)?),
                 tz,
-                fixed: None,
-                shift,
+                file: Some(file.to_string()),
             });
         }
         let fixed = match test.or_else(faked) {
@@ -91,7 +90,7 @@ impl Clock {
         Ok(Clock {
             tz,
             fixed,
-            shift: 0.0,
+            file: None,
         })
     }
 
@@ -102,7 +101,7 @@ impl Clock {
         Ok(Clock {
             tz,
             fixed,
-            shift: 0.0,
+            file: None,
         })
     }
 
@@ -111,19 +110,14 @@ impl Clock {
     }
 
     pub fn now(&self) -> Timestamp {
-        self.fixed.unwrap_or_else(|| {
-            if self.shift == 0.0 {
-                return Timestamp::now();
-            }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "microseconds of a test's clock, far inside i64"
-            )]
-            let micros = (self.shift * 1e6) as i64;
-            Timestamp::now()
-                .checked_add(jiff::SignedDuration::from_micros(micros))
-                .unwrap_or_else(|_| Timestamp::now())
-        })
+        // The tests' clock read from its file as it is now; what was read last where it cannot be.
+        if let Some(f) = &self.file
+            && let Ok(at) = std::fs::read_to_string(f)
+            && let Ok(t) = parse_moment(at.trim(), &self.tz)
+        {
+            return t;
+        }
+        self.fixed.unwrap_or_else(Timestamp::now)
     }
 
     /// Seconds since the epoch, now.

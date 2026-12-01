@@ -206,12 +206,19 @@ fn paused(file: &std::path::Path) {
     until("the starter at its pause", || ready.is_file());
 }
 
-/// The system's clock now, in seconds: the tests' clock set going is anchored to it.
-fn system_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64()
+/// The tests' clock read from a file in the project (`LINEAR_TIME_TEST_NOW=@FILE`), set to
+/// `at`; its value for `LINEAR_TIME_TEST_NOW`. Every process given it reads the file each time
+/// it reads the clock, so `set_clock` moves it for all of them between two steps.
+fn clock_file(p: &Project, at: &str) -> String {
+    set_clock(p, at);
+    format!("@{}", p.path().join("clock").display())
+}
+
+/// The tests' clock moved to `at`: written beside, then renamed, so it is never read half
+/// written.
+fn set_clock(p: &Project, at: &str) {
+    std::fs::write(p.path().join("clock.new"), at).unwrap();
+    std::fs::rename(p.path().join("clock.new"), p.path().join("clock")).unwrap();
 }
 
 fn claim(p: &Project, n: u32) -> std::path::PathBuf {
@@ -943,25 +950,26 @@ fn blocker(p: &Project, now: &str) -> Child {
     b
 }
 
-/// `until` holds for the command, not only for the drain's spawning: a run whose turn in the
-/// queue comes after `until` leaves the queue unrun, `why: "until"`, and stays held for the
-/// next opening, with one `left` line.
+/// `until` holds for the command, not only for the drain's spawning: a run whose turn comes
+/// after `until` (here: its starter stopped between its claim and its turn while the clock
+/// passes `until`) leaves the queue unrun, `why: "until"`, and stays held for the next opening,
+/// with one `left` line.
 #[test]
 fn a_drains_run_whose_turn_comes_past_until_leaves_unrun_and_stays_held() {
-    let p = project(&format!("{NIGHT}{ONE_AT_A_TIME}"));
+    let p = project(NIGHT);
     hold(&p, "late", &traced("late"));
-    let t0 = system_now();
-    // Ten seconds before `until`, and moving (room for a slow machine to start the drain).
-    let now = format!("2031-03-05T08:29:50Z~{t0}");
-    let b = blocker(&p, &now);
-    let drain = spawn(&p, &now, &["queue", "drain"]);
-    until("#1 claimed", || claim(&p, 1).is_file());
-    while system_now() < t0 + 11.0 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::fs::write(p.path().join("gate"), "").unwrap();
+    let now = clock_file(&p, "2031-03-05T08:29:00Z");
+    let (file, var) = pause(&p, "claimed");
+    let drain = spawn_with(
+        &p,
+        &now,
+        &["queue", "drain"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    set_clock(&p, "2031-03-05T08:31:00Z");
+    std::fs::write(&file, "").unwrap();
     let o = finish(drain);
-    assert_eq!(finish(b).code, 0);
     assert!(
         !trace(&p).contains(&"late began".to_string()),
         "{:?}\n{}",
@@ -1037,10 +1045,18 @@ fn a_held_run_that_leaves_the_queue_unrun_stays_held() {
 #[test]
 fn a_drain_that_reaches_until_keeps_each_run_left() {
     let p = project(NIGHT);
-    hold(&p, "long", &format!("sleep 5; {}", traced("long")));
+    hold(
+        &p,
+        "long",
+        &format!("echo long began >> trace; {}", gated("long")),
+    );
     hold(&p, "after", &traced("after"));
-    let now = format!("2031-03-05T08:29:57Z~{}", system_now());
-    let o = finish(spawn(&p, &now, &["queue", "drain"]));
+    let now = clock_file(&p, "2031-03-05T08:29:00Z");
+    let drain = spawn(&p, &now, &["queue", "drain"]);
+    until("#1 going", || trace(&p).contains(&"long began".to_string()));
+    set_clock(&p, "2031-03-05T08:31:00Z");
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    let o = finish(drain);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert!(
         o.stdout
@@ -1452,4 +1468,103 @@ fn a_window_a_directorys_file_changes_is_refused_by_the_drain() {
         o.stderr
     );
     assert_eq!(trace(&p), Vec::<String>::new());
+}
+
+/// The lock orders a cancel against a claim: a cancel let in between the claim's reading of
+/// the state and its taking of the claim waits for the lock, then sees the claim and refuses;
+/// the run runs, once. (Without the lock, the cancel would be written there, and the run then
+/// started though cancelled.)
+#[test]
+fn a_cancel_let_in_between_the_read_and_the_claim_waits_and_is_refused() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (file, var) = pause(&p, "read");
+    let starter = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["run", "--held-run", "1"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    let mut cancel = spawn(&p, IN_NIGHT, &["queue", "cancel", "1"]);
+    // Time to reach the lock: with it, the cancel waits whatever the time; without it, it
+    // would have cancelled by now.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        cancel.try_wait().unwrap().is_none(),
+        "the cancel went ahead while a claim was being made"
+    );
+    std::fs::write(&file, "").unwrap();
+    let c = finish(cancel);
+    assert_ne!(c.code, 0, "{}", c.stdout);
+    let o = finish(starter);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
+    assert!(events(&p, 1).iter().all(|e| e["event"] != "cancelled"));
+}
+
+/// A start by hand under another `LINEAR_TIME_CONFIG` than the runs were held under is refused,
+/// naming both, as a drain's is: it would read another configuration, and trust its file as
+/// named.
+#[test]
+fn a_start_by_hand_under_another_configuration_is_refused() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let other = p.path().join("other.toml");
+    std::fs::write(&other, format!("root = true\n{NIGHT}")).unwrap();
+    let o = finish(
+        p.command(&["run", "--held-run", "1"])
+            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+            .env("LINEAR_TIME_CONFIG", &other)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("LINEAR_TIME_CONFIG unset")
+            && o.stderr.contains(&other.display().to_string()),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(trace(&p), Vec::<String>::new());
+    assert!(!claim(&p, 1).exists());
+}
+
+/// The configuration a run was held under is read as it was recorded, a whole path: held from
+/// the root under a relative `LINEAR_TIME_CONFIG`, it starts by hand from a directory below
+/// under the relative name that leads to the same file.
+#[test]
+fn a_relative_configuration_is_read_as_the_path_recorded() {
+    let p = project(NIGHT);
+    let mut c = p.command(&[
+        "queue",
+        "hold",
+        "--for",
+        "x",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        &traced("x"),
+    ]);
+    c.env("LINEAR_TIME_CONFIG", "linear-time.toml");
+    assert!(c.status().unwrap().success());
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = finish(
+        p.command(&["run", "--held-run", "1"])
+            .current_dir(&sub)
+            .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+            .env("LINEAR_TIME_CONFIG", "../linear-time.toml")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["x began", "x ended"]);
 }
