@@ -2141,15 +2141,14 @@ fn cancel_running_with_no_group_stops_the_starter_alone_and_says_so() {
     hold(&p, "x", &traced("x"));
     let (mut starter, pid, start) = living(&p, false, false);
     going(&p, 1, pid, start, None);
+    // Reaped as it ends, as a starter's drain or shell reaps it: a test's child left unreaped is
+    // still there (on Linux, with its start) to the look `cancel` takes after.
+    let reaper = std::thread::spawn(move || starter.wait());
     let o = p.run(&["queue", "cancel", "1", "--running"], None);
     assert_eq!(o.code, 0, "{}", o.stderr);
     let said = format!("{}{}", o.stdout, o.stderr);
     assert!(said.contains("not swept"), "{said}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while starter.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "the starter still runs");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    reaper.join().unwrap().unwrap();
 }
 
 /// `retry` refuses while the last attempt is not over: its claim's process still lives (it was
