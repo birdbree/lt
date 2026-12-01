@@ -571,7 +571,13 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
     }
     for (q, n) in &file.queues {
         for (name, c) in &n.classes {
-            queue::class_of(name, c, &format!("{at}: [queues.{q}]"), Path::new("/"), None)?;
+            queue::class_of(
+                name,
+                c,
+                &format!("{at}: [queues.{q}]"),
+                Path::new("/"),
+                None,
+            )?;
         }
     }
     Ok(())

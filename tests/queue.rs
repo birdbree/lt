@@ -1281,7 +1281,9 @@ fn a_run_that_leaves_without_running_keeps_a_left_line() {
 fn class_for(p: &Project, dir: &std::path::Path, kind: &str) -> String {
     let o = p.run_at(
         dir,
-        &["config", "--for", "--", "lt", "run", kind, "--queue", "--", "true"],
+        &[
+            "config", "--for", "--", "lt", "run", kind, "--queue", "--", "true",
+        ],
         None,
     );
     assert_eq!(o.code, 0, "{}", o.stderr);

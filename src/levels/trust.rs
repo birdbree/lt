@@ -1154,12 +1154,28 @@ mod tests {
         // farther level sets (no class, another, the same) and whatever the key says.
         for farther in ["", user] {
             for (here, key) in [
-                ("[queue.classes.heavy]\nmax_wait = \"1 h\"\n", "queue.classes.heavy.max_wait"),
-                ("[queue.classes.heavy]\nkinds = [\"heavy\"]\n", "queue.classes.heavy.kinds"),
-                ("[queue.classes.aaa]\nkinds = [\"heavy\"]\n", "queue.classes.aaa.kinds"),
-                ("[queues.q.classes.c]\nthen = \"run\"\n", "queues.q.classes.c.then"),
+                (
+                    "[queue.classes.heavy]\nmax_wait = \"1 h\"\n",
+                    "queue.classes.heavy.max_wait",
+                ),
+                (
+                    "[queue.classes.heavy]\nkinds = [\"heavy\"]\n",
+                    "queue.classes.heavy.kinds",
+                ),
+                (
+                    "[queue.classes.aaa]\nkinds = [\"heavy\"]\n",
+                    "queue.classes.aaa.kinds",
+                ),
+                (
+                    "[queues.q.classes.c]\nthen = \"run\"\n",
+                    "queues.q.classes.c.then",
+                ),
             ] {
-                assert_eq!(held_of(CONFIG, farther, here), [key], "{farther:?} {here:?}");
+                assert_eq!(
+                    held_of(CONFIG, farther, here),
+                    [key],
+                    "{farther:?} {here:?}"
+                );
             }
         }
         // Is: only where it changes what is in force.
