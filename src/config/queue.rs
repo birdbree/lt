@@ -27,6 +27,9 @@ pub(super) fn queues_of(
             || n.held.enabled.is_some()
             || n.held.env.is_some()
             || n.held.max_retries.is_some()
+            || n.held.notes.is_some()
+            || n.held.notes_headings.is_some()
+            || n.held.notes_template.is_some()
         {
             bail!(
                 "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
@@ -110,6 +113,22 @@ pub(super) fn queues_of(
         held_env: held_env(q.held.env.as_deref().unwrap_or_default(), at)?,
         classes_held: None,
         held_max_retries: max_retries(q.held.max_retries, at)?,
+        held_notes: notes_asked(q.held.notes.as_deref(), at)?,
+        held_notes_headings: q.held.notes_headings.clone().unwrap_or_default(),
+        held_notes_template: q.held.notes_template.clone(),
+    })
+}
+
+/// `[queue.held] notes`: whether a hold takes notes, and must.
+fn notes_asked(v: Option<&str>, at: &str) -> Result<crate::queue::NotesAsked> {
+    use crate::queue::NotesAsked;
+    Ok(match v {
+        None | Some("optional") => NotesAsked::Optional,
+        Some("none") => NotesAsked::None,
+        Some("required") => NotesAsked::Required,
+        Some(t) => {
+            bail!("{at}: [queue.held] notes = {t:?}: \"none\", \"optional\" or \"required\"")
+        }
     })
 }
 

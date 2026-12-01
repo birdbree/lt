@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::queue::window::Window;
 use crate::timer::Timer;
+use std::path::Path;
 
 /// The window a run is held for: the one named, else the one there is.
 pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
@@ -103,8 +104,15 @@ pub struct Hold<'a> {
     pub window: Option<&'a str>,
     pub for_: &'a str,
     pub asker: Option<&'a str>,
+    /// The file of notes given, kept whole with it.
+    pub notes: Option<&'a Path>,
     pub kind: &'a str,
     pub argv: &'a [String],
+}
+
+/// `lt queue notes N` (a held run's notes, whole) or `--template` (the project's template).
+pub fn cmd_notes(_c: &Config, _id: Option<&str>, _template: bool) -> Result<()> {
+    bail!("notes are not kept yet")
 }
 
 /// `lt queue hold`: the run held, its number said, and the window's plan.

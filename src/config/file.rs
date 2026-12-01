@@ -57,6 +57,9 @@ pub(super) struct HeldT {
     pub(super) enabled: Option<bool>,
     pub(super) env: Option<Vec<String>>,
     pub(super) max_retries: Option<i64>,
+    pub(super) notes: Option<String>,
+    pub(super) notes_headings: Option<Vec<String>>,
+    pub(super) notes_template: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
