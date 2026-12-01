@@ -1268,3 +1268,102 @@ fn a_run_that_leaves_without_running_keeps_a_left_line() {
         assert!(l.get("held").is_none(), "not a held run: {l}");
     }
 }
+
+/// The class `lt config --for` says a queued run of `kind` would go in, from `dir`.
+fn class_for(p: &Project, dir: &std::path::Path, kind: &str) -> String {
+    let o = p.run_at(
+        dir,
+        &["config", "--for", "--", "lt", "run", kind, "--queue", "--", "true"],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    o.stdout
+        .lines()
+        .find(|l| l.starts_with("class"))
+        .unwrap_or_else(|| panic!("no class line: {}", o.stdout))
+        .to_string()
+}
+
+/// A class set by a project's file that is not allowed: `many`, for `ci`, eight at once.
+const MANY: &str = "[time]\nzone = \"UTC\"\n[queue.classes.many]\nkinds = [\"ci\"]\nat_once = 8\n";
+
+/// The user's own file, written.
+fn users(p: &Project, text: &str) {
+    let dir = p.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), text).unwrap();
+}
+
+/// One rule for classes: a project's file not allowed sets no class, whatever the user's own
+/// levels set: none, another class, or the same class. Every key of its classes is held back
+/// until `lt allow`, and said; allowed, its classes apply.
+#[test]
+fn a_class_from_a_file_not_allowed_waits_for_allow_whatever_the_users_levels_set() {
+    for user in [
+        None,
+        Some("[queue.classes.slow]\nkinds = [\"build\"]\nat_once = 1\n"),
+        Some("[queue.classes.many]\nkinds = [\"x\"]\nat_once = 1\n"),
+    ] {
+        let p = Project::new(Some(MANY));
+        if let Some(u) = user {
+            users(&p, u);
+        }
+        let class = class_for(&p, &p.path(), "ci");
+        assert!(!class.contains("many"), "{user:?}: {class}");
+        let config = p.ok(&["config"]);
+        for key in ["queue.classes.many.kinds", "queue.classes.many.at_once"] {
+            assert!(
+                config.contains(&format!("held back until `lt allow`: {key} =")),
+                "{user:?}: {key}: {config}"
+            );
+        }
+        p.ok(&["allow", "--yes"]);
+        let class = class_for(&p, &p.path(), "ci");
+        assert!(class.contains("many"), "{user:?}, allowed: {class}");
+    }
+}
+
+/// A directory's own file is a project's file too: its classes, not allowed, class no run.
+#[test]
+fn a_class_from_a_directorys_file_not_allowed_waits_for_allow() {
+    let p = Project::new(Some("[time]\nzone = \"UTC\"\n"));
+    p.ok(&["allow", "--yes"]);
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(
+        sub.join("linear-time.toml"),
+        "[queue.classes.many]\nkinds = [\"ci\"]\nat_once = 8\n",
+    )
+    .unwrap();
+    let class = class_for(&p, &sub, "ci");
+    assert!(!class.contains("many"), "{class}");
+}
+
+/// A run queued while classes of a file not allowed are held back says so once, on standard
+/// error, naming the file and `lt allow`: whoever finds runs no longer classed after an upgrade
+/// learns why at the first run. Allowed, it says nothing of it.
+#[test]
+fn a_queued_run_says_once_that_classes_wait_for_allow() {
+    let p = Project::new(Some(&format!(
+        "{MANY}[queue.classes.other]\nkinds = [\"y\"]\nat_once = 2\n"
+    )));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let said: Vec<&str> = o
+        .stderr
+        .lines()
+        .filter(|l| l.contains("classes") && l.contains("lt allow"))
+        .collect();
+    assert_eq!(said.len(), 1, "once: {}", o.stderr);
+    assert!(said[0].contains(&file), "{}", said[0]);
+    let o = p.run(&["run", "ci", "--", "true"], None);
+    assert!(
+        !o.stderr.contains("lt allow"),
+        "a run not queued is not told: {}",
+        o.stderr
+    );
+    p.ok(&["allow", "--yes"]);
+    let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+    assert!(!o.stderr.contains("lt allow"), "{}", o.stderr);
+}
