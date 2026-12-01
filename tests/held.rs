@@ -368,7 +368,7 @@ mod held {
             if name == "PATH" {
                 assert!(e.contains("PATH is kept by lt itself"), "{e}");
             } else {
-                // S4: what is so of lt's own variables, said.
+                // lt's own variables: the two it keeps are named, and that it keeps no other.
                 assert!(
                     e.contains(&format!("{name}: lt's own variables are not named here")),
                     "{e}"
