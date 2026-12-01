@@ -120,8 +120,22 @@ pub fn cmd_notes(c: &Config, id: Option<&str>, template: bool) -> Result<()> {
             bail!("give the run's number (`lt queue notes 3`), or --template");
         };
         let e = entry(c, id)?;
-        super::notes::kept(&c.state_dir, e.run.id)?
-            .ok_or_else(|| Error(format!("{} has no notes: it was held with none", e.tag())))?
+        let Some(sha) = &e.run.notes_sha else {
+            bail!("{} has no notes: it was held with none", e.tag());
+        };
+        let Some(text) = super::notes::kept(&c.state_dir, e.run.id)? else {
+            bail!(
+                "{}'s notes are gone: notes.md is no longer in its directory",
+                e.tag()
+            );
+        };
+        if crate::fsutil::sha256_hex(text.as_bytes()) != *sha {
+            eprintln!(
+                "lt: {}'s notes have changed since it was held (they are not what its notes_sha records)",
+                e.tag()
+            );
+        }
+        text
     };
     print!("{text}");
     Ok(())
@@ -380,12 +394,15 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     }))
     .collect();
     println!("  environment kept: {}", kept.join(", "));
-    if let Some(n) = super::notes::kept(&c.state_dir, r.id)? {
-        println!(
-            "  notes: {} (`lt queue notes {}`)",
-            super::notes::summary(&n),
-            r.id
-        );
+    if let Some(sha) = &r.notes_sha {
+        match super::notes::kept(&c.state_dir, r.id)? {
+            Some(n) => println!(
+                "  notes: {} (`lt queue notes {}`)",
+                super::notes::summary(&n, sha),
+                r.id
+            ),
+            None => println!("  notes: gone (notes.md is no longer in its directory)"),
+        }
     }
     if e.state == State::SetAside {
         let by = e

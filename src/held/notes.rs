@@ -24,8 +24,9 @@ pub struct Notes {
     pub sha: String,
 }
 
-/// The file given read, at most [`NOTES_MAX`] (one byte more is never read), as UTF-8 text.
-pub fn read_given(path: &Path) -> Result<Notes> {
+/// A file read as notes are: at most [`NOTES_MAX`] (one byte more is never read), as UTF-8
+/// text; `what` names it in the refusal.
+fn read_text(path: &Path, what: &str) -> Result<String> {
     let file = std::fs::File::open(path).map_err(|e| crate::error::io(path, &e))?;
     let mut bytes = Vec::new();
     file.take(NOTES_MAX + 1)
@@ -33,16 +34,22 @@ pub fn read_given(path: &Path) -> Result<Notes> {
         .map_err(|e| crate::error::io(path, &e))?;
     if bytes.len() as u64 > NOTES_MAX {
         bail!(
-            "{}: notes are at most 256 KiB, and this is more: nothing was held",
+            "{}: {what} is at most 256 KiB, and this is more",
             path.display()
         );
     }
-    let Ok(text) = String::from_utf8(bytes) else {
-        bail!(
-            "{}: notes are UTF-8 text, and this is not: nothing was held",
+    String::from_utf8(bytes).map_err(|_| {
+        Error(format!(
+            "{}: {what} is UTF-8 text, and this is not",
             path.display()
-        );
-    };
+        ))
+    })
+}
+
+/// The notes given with a hold, read, with their SHA-256.
+pub fn read_given(path: &Path) -> Result<Notes> {
+    let text =
+        read_text(path, "the notes").map_err(|e| Error(format!("{}: nothing was held", e.0)))?;
     let sha = crate::fsutil::sha256_hex(text.as_bytes());
     Ok(Notes { text, sha })
 }
@@ -88,11 +95,20 @@ pub fn check(c: &Config, notes: Option<&Notes>) -> Result<()> {
     Ok(())
 }
 
-/// Each heading (`# TEXT` or `## TEXT`) with the text under it, to the next.
+/// Each heading (`# TEXT` or `## TEXT`) with the text under it, to the next. A line inside a
+/// fenced code block (between two lines that begin with three backticks or tildes) is text.
 fn sections(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
+    let mut fenced = false;
     for line in text.lines() {
-        if let Some(h) = line.strip_prefix("# ").or_else(|| line.strip_prefix("## ")) {
+        let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        if fence {
+            fenced = !fenced;
+        }
+        if let Some(h) = (!fenced && !fence)
+            .then(|| line.strip_prefix("# ").or_else(|| line.strip_prefix("## ")))
+            .flatten()
+        {
             out.push((h.trim().to_string(), String::new()));
         } else if let Some((_, body)) = out.last_mut() {
             body.push_str(line);
@@ -102,12 +118,13 @@ fn sections(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// What `show` says of them: their length in lines and their first heading.
-pub fn summary(text: &str) -> String {
+/// What `show` says of them: their length in lines, and whether they are still what was held.
+pub fn summary(text: &str, sha: &str) -> String {
     let n = text.lines().count();
-    match sections(text).first() {
-        Some((h, _)) => format!("{n} lines, {h:?}"),
-        None => format!("{n} lines"),
+    if crate::fsutil::sha256_hex(text.as_bytes()) == sha {
+        format!("{n} lines")
+    } else {
+        format!("{n} lines, changed since it was held")
     }
 }
 
@@ -129,7 +146,7 @@ pub fn template(c: &Config) -> Result<String> {
     if !real.starts_with(&root) {
         return Err(outside());
     }
-    std::fs::read_to_string(&real).map_err(|e| crate::error::io(&real, &e))
+    read_text(&real, "the template ([queue.held] notes_template)")
 }
 
 /// The notes kept with the held run `id`, where it has some.
