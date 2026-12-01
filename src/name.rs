@@ -43,6 +43,8 @@ pub enum Rule {
     Ticket,
     /// A run held for later, by its number: digits, not beginning with 0.
     Held,
+    /// A window of held runs (`[queue.windows.NAME]`): letters, digits, `_` and `-`.
+    Window,
     /// A shim's program: letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`,
     /// `_` or `-`, and neither `lt` nor `linear-time` in any case.
     Program,
@@ -69,6 +71,7 @@ impl Rule {
             Rule::IndexFile => "an index file is named `TABLE-K.arrow`",
             Rule::Ticket => "a ticket's id is digits, with `-` between",
             Rule::Held => "a held run's id is a number from 1, digits alone",
+            Rule::Window => "a window's name is letters, digits, - and _",
             Rule::Program => {
                 "a program's name is letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`, `_` or `-`, and not lt's own"
             }
@@ -93,6 +96,12 @@ impl Rule {
                         && !text.ends_with('-')
                         && !text.contains("--")
                         && text.chars().all(|c| c.is_ascii_digit() || c == '-')
+                }
+                Rule::Window => {
+                    !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
                 }
                 Rule::Held => {
                     !text.is_empty()
@@ -181,7 +190,7 @@ pub mod of {
         )*};
     }
     kinds!(
-        Key, Page, Zip, IndexFile, Ticket, Held, Program, Command, Machine, Config
+        Key, Page, Zip, IndexFile, Ticket, Held, Window, Program, Command, Machine, Config
     );
 }
 

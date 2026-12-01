@@ -350,15 +350,27 @@ fn says(c: Option<&str>) -> String {
 /// `LINEAR_TIME_CONFIG` as the record keeps it: an absolute path, made from the working
 /// directory (`~/` expanded, not resolved through links); None where it is unset or empty.
 pub fn config_here() -> Option<String> {
-    let v = std::env::var(crate::levels::ENV_CONFIG)
-        .ok()
-        .filter(|v| !v.is_empty())?;
-    let cwd = std::env::current_dir().ok()?;
-    Some(
-        crate::levels::normal(&cwd.join(crate::levels::expand(&v)))
-            .display()
-            .to_string(),
-    )
+    crate::levels::named_config().map(|p| p.display().to_string())
+}
+
+/// Where a held run runs: its directory, kept relative to the project's root when it was held,
+/// under the root it has now. One that would lead out of the root (an absolute path, a `..`)
+/// is refused: `run.json` is read from disk, and a directory is no place to trust blindly.
+pub fn run_dir_of(root: &Path, run: &Held) -> Result<PathBuf> {
+    let rel = Path::new(&run.dir);
+    let inside = rel.components().all(|c| {
+        matches!(
+            c,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    });
+    if !inside {
+        return Err(Error(format!(
+            "#{}: its directory {:?} leads out of the project: not run",
+            run.id, run.dir
+        )));
+    }
+    Ok(crate::levels::normal(&root.join(rel)))
 }
 
 /// A drain under `config` refused where runs are still held under another: the windows of the

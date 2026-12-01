@@ -89,6 +89,25 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     if e.state.left_alone() {
         bail!("{} is {}", e.tag(), e.state.alone_words());
     }
+    let clock = c.clock()?;
+    let claimed = |o: Option<Claim>| {
+        format!(
+            "{} is claimed{}: one starter a run",
+            e.tag(),
+            o.map_or_else(String::new, |o| format!(
+                " by pid {} on {}, started by {} at {}",
+                o.pid,
+                o.host,
+                by_words(&o.by),
+                clock.show(o.t, None)
+            ))
+        )
+    };
+    // Going, or claimed and not yet going: another starter has it.
+    if e.state == State::Running || (e.state == State::Held && claim_of(&c.state_dir, n).is_some())
+    {
+        bail!("{}", claimed(claim_of(&c.state_dir, n)));
+    }
     if e.state != State::Held {
         bail!(
             "{} is {}: a held run is started once (`lt queue show {n}`)",
@@ -97,7 +116,6 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
         );
     }
     let state = crate::state::ensure(&c.root)?;
-    let clock = c.clock()?;
     let by = by.unwrap_or("hand").to_string();
     let me = std::process::id();
     let claim = Claim {
@@ -109,18 +127,7 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     };
     let text = serde_json::to_vec(&claim).map_err(|e| Error(e.to_string()))?;
     if !fsutil::write_new(&run_dir(&state, n)?.join(CLAIM), &text)? {
-        let other = claim_of(&state, n);
-        bail!(
-            "{} is claimed{}: one starter a run",
-            e.tag(),
-            other.map_or_else(String::new, |o| format!(
-                " by pid {} on {}, started by {} at {}",
-                o.pid,
-                o.host,
-                by_words(&o.by),
-                clock.show(o.t, None)
-            ))
-        );
+        bail!("{}", claimed(claim_of(&state, n)));
     }
     let run = &e.run;
     // The environment it was held with, over this one; then its directory.
@@ -135,7 +142,7 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
             }
         }
     }
-    let dir = crate::levels::normal(&c.root.join(&run.dir));
+    let dir = super::run_dir_of(&c.root, run)?;
     std::env::set_current_dir(&dir).map_err(|e| crate::error::io(&dir, &e))?;
     // Read again under the configuration it was held with.
     let mut t = crate::timer::Timer::new(crate::config::load(true)?)?;
@@ -232,10 +239,11 @@ fn passed(w: &Window, clock: &Clock, now: f64) -> Option<Opening> {
 
 /// One window drained under its lock; whether a run failed.
 fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<bool> {
-    let held = super::dir_in(state);
-    fsutil::make_dir(&held)?;
-    let lock_at = held.join(format!("drain-{}.lock", w.name));
-    let pid_at = held.join(format!("drain-{}.pid", w.name));
+    let drains = super::dir_in(state).join("drain");
+    fsutil::make_dir(&drains)?;
+    let name = crate::name::Name::<crate::name::of::Window>::checked(&w.name)?;
+    let lock_at = name.file_in(&drains, ".lock");
+    let pid_at = name.file_in(&drains, ".pid");
     let Some(_lock) = fsutil::Lock::take(&lock_at, Duration::ZERO)? else {
         let pid = std::fs::read_to_string(&pid_at).unwrap_or_default();
         bail!(

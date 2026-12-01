@@ -172,10 +172,13 @@ fn a_failed_held_run_makes_the_drain_exit_one() {
     assert_eq!(ended["exit"], 3, "{ended}");
 }
 
-/// `at_once = 2`: two go at once, never three.
+/// `at_once = 2`: two go at once, never three. (Each run still waits its turn in the queue,
+/// so its class here lets four go.)
 #[test]
 fn at_once_two_runs_two_side_by_side_and_never_three() {
-    let p = project(&format!("{NIGHT}at_once = 2\n"));
+    let p = project(&format!(
+        "{NIGHT}at_once = 2\n[queue.classes.light]\nkinds = [\"ci\"]\nat_once = 4\n"
+    ));
     for n in ["a", "b", "c"] {
         hold(&p, n, &traced(n));
     }
@@ -276,7 +279,7 @@ fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
     hold(&p, "lost", &traced("lost"));
     hold(&p, "elsewhere", &traced("elsewhere"));
     // A process that has ended: its pid names nothing now.
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let mut gone = p.program("true").spawn().unwrap();
     let pid = gone.id();
     gone.wait().unwrap();
     let here = linear_time::fsutil::hostname();
@@ -322,8 +325,9 @@ fn a_run_whose_starter_died_is_lost_and_another_hosts_is_left_alone() {
 /// naming the first; a drain of another window goes.
 #[test]
 fn a_second_drain_of_a_window_refuses_and_another_window_goes() {
+    // Each run still waits its turn in the queue: its class here lets both go.
     let p = project(&format!(
-        "{NIGHT}[queue.windows.early]\nfrom = \"00:00\"\nuntil = \"06:00\"\n"
+        "{NIGHT}[queue.windows.early]\nfrom = \"00:00\"\nuntil = \"06:00\"\n[queue.classes.light]\nkinds = [\"ci\"]\nat_once = 4\n"
     ));
     p.ok(&[
         "queue",
@@ -554,24 +558,28 @@ fn a_moved_checkouts_held_runs_are_counted() {
     std::fs::create_dir_all(p.path().join("now")).unwrap();
     let new = p.path().join("now/proj");
     std::fs::rename(&old, &new).unwrap();
-    let o = p.run_at(&new, &["now"], None);
-    assert_eq!(o.code, 0, "{}", o.stderr);
-    assert!(
-        o.stderr.contains("1 run(s) held") && o.stderr.contains("is gone"),
-        "{}",
-        o.stderr
-    );
     let list = p.run_at(&new, &["state", "list"], None).stdout;
     let line = list
         .lines()
         .find(|l| l.contains("was/proj"))
         .unwrap_or_else(|| panic!("{list}"));
     assert!(line.contains("1 held"), "{line}");
+    // `adopt` shows what a state holds while this checkout has none of its own.
     let dir = line.split_whitespace().next().unwrap();
-    let shown = p.run_at(&new, &["state", "adopt", dir], None).stdout;
+    let o = p.run_at(&new, &["state", "adopt", dir], None);
     assert!(
-        shown.contains("1 run(s) held") && shown.contains("night"),
-        "{shown}"
+        o.stdout.contains("1 run(s) held") && o.stdout.contains("night"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    // The next use that makes the checkout's state (a run) says it.
+    let o = p.run_at(&new, &["run", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("1 run(s) held") && o.stderr.contains("is gone"),
+        "{}",
+        o.stderr
     );
 }
 

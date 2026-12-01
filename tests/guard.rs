@@ -315,6 +315,18 @@ const FS_CALLS: &[&str] = &[
 /// and why it is no name read back and joined. Each must still be found, or the test fails (a
 /// line gone is taken off).
 const LET_BY: &[(&str, &str, usize, &str)] = &[
+    (
+        "held/mod.rs",
+        "normal(&root.join(rel)",
+        1,
+        "the same directory joined to the root, once its parts are checked",
+    ),
+    (
+        "held/mod.rs",
+        "Path::new(&run.dir)",
+        1,
+        "a held run's directory, kept relative to the root when it was held, checked to hold only plain parts (no `..`, not absolute) before it is joined",
+    ),
     // `name.rs`'s own short list: where a checked name becomes a path, and nowhere else.
     (
         "name.rs",
