@@ -1377,3 +1377,43 @@ fn a_queued_run_says_once_that_classes_wait_for_allow() {
     let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
     assert!(!o.stderr.contains("lt allow"), "{}", o.stderr);
 }
+
+/// The notice is quiet where the run is: `--quiet` silences it, and a shim prints it only where
+/// its `say` is not `none` (a tool may read its child's standard error). So that it is found,
+/// `lt queue` says it in one line and `lt doctor` warns of each class key held back.
+#[test]
+fn classes_held_back_are_said_where_a_run_is_not_quiet_and_by_queue_and_doctor() {
+    let p = Project::new(Some(MANY));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue", "--quiet", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!o.stderr.contains("lt allow"), "--quiet: {}", o.stderr);
+    common::programs(&p.path(), &[("tool", "echo ran")]);
+    p.ok(&["shims", "add", "tool", "--kind", "ci"]);
+    let shims = p.path().join("linear-time.shims.toml");
+    let text = std::fs::read_to_string(&shims)
+        .unwrap()
+        .replace("[shims.tool]\n", "[shims.tool]\nqueue = true\n");
+    std::fs::write(&shims, text).unwrap();
+    p.ok(&["shims", "install"]);
+    let mut c = p.program("tool");
+    c.env(
+        "PATH",
+        format!(
+            "{}:{}:/usr/bin:/bin",
+            p.shims_dir().display(),
+            p.path().join("bin").display()
+        ),
+    );
+    let o = c.output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("ran"));
+    assert!(!err.contains("lt allow"), "a shim saying none: {err}");
+    let listing = p.ok(&["queue"]);
+    assert!(
+        listing.contains(&file) && listing.contains("lt allow"),
+        "{listing}"
+    );
+    let doctor = p.ok(&["doctor", "--only", "trust.held"]);
+    assert!(doctor.contains("queue.classes.many.kinds"), "{doctor}");
+}
