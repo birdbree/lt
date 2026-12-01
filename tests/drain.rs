@@ -1556,3 +1556,33 @@ fn a_relative_configuration_is_read_as_the_path_recorded() {
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(trace(&p), ["x began", "x ended"]);
 }
+
+/// A `LINEAR_TIME_CONFIG` that is not UTF-8 text is never taken for unset (which would read
+/// whatever the walk finds, and trust it): every command that reads the configuration fails,
+/// naming the variable, and a held run is not started.
+#[test]
+fn a_configuration_named_by_a_path_not_utf8_fails_plainly() {
+    use std::os::unix::ffi::OsStringExt;
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let named = std::ffi::OsString::from_vec(b"/nowhere/\xffconfig.toml".to_vec());
+    for args in [&["queue", "held"][..], &["run", "--held-run", "1"][..]] {
+        let o = finish(
+            p.command(args)
+                .env("LINEAR_TIME_TEST_NOW", IN_NIGHT)
+                .env("LINEAR_TIME_CONFIG", &named)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        assert_ne!(o.code, 0, "{args:?}: {}", o.stdout);
+        assert!(
+            o.stderr.contains("LINEAR_TIME_CONFIG is not UTF-8 text"),
+            "{args:?}: {}",
+            o.stderr
+        );
+    }
+    assert_eq!(trace(&p), Vec::<String>::new());
+}
