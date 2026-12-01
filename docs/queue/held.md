@@ -188,13 +188,17 @@ no waiter is going (a unit installed and not loaded runs none), never taking the
 A window's `at_once` is the most the drain starts together; the queue's classes still decide how
 many actually run at once, so a held run may wait in the queue as any run does.
 
-**`keep_awake = true`** in a window keeps the machine from sleeping while one of its held runs
-goes (from its command's start to its end, whoever started it): on macOS `caffeinate -i -w PID`,
-on Linux `systemd-inhibit --what=idle --mode=block` around a shell that waits while that pid
-lives, each found on `PATH`. The pid is the run's starter, which lives as long as the run goes,
-so the keeper ends by itself however the run ends, a stop or a kill included. The run's log says
-which keeper holds it, or that none is to be had here (another platform, or the program not on
-`PATH`), and the run goes on; `lt doctor` warns of such a window. It starts a program, so a
+**`keep_awake = true`** in a window keeps the machine from sleeping when idle while one of its
+held runs goes (from its command's start to its end, whoever started it, at a terminal or not; a
+closed lid still sleeps): on macOS `caffeinate -i -w PID`, on Linux `systemd-inhibit
+--what=idle --mode=block` around a shell that waits while that pid lives. Each is found as lt
+finds a program of its own: on `PATH`, past lt's shims, and never by a relative entry. The pid
+is the run's starter, which lives as long as the run goes, so the keeper ends by itself however
+the run ends, a stop or a kill included (on Linux within a second or two). The run's log says
+which keeper holds it; or that it is not kept awake and why: another platform, the program not
+on `PATH`, or a keeper that refused at once (`systemd-inhibit` commonly does outside an active
+session, as for a unit's waiter while you are logged out). The run goes on either way, and `lt
+doctor` warns of such a window. It starts a program, so a
 project's file not allowed sets it for nothing until `lt allow` ([trust](../trust.md)).
 
 - **One drain a window.** A second drain of the same window refuses, naming the first; a drain
