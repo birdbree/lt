@@ -54,8 +54,9 @@ overtakes an earlier waiter it may not run beside, so light runs never starve a 
 
 **Whose classes.** Classes set in your own file apply at once. Classes set in a project's
 file (the project's own or a directory's) apply only once you have allowed it (`lt allow`):
-until then each of their keys is held back, `lt config` says so, and a run that queues says it
-once, naming the file ([what waits for `lt allow`](../trust.md)). A class says which runs wait
+until then each of their keys is held back, `lt config` and `lt doctor` say so, `lt queue` says
+it in one line, and a run that queues says it once on standard error (not with `--quiet`, nor
+from a shim whose `say` is `none`), naming the file ([what waits for `lt allow`](../trust.md)). A class says which runs wait
 together and how many go at once, so a file you have not read sets none.
 
 **At the background's priority.** A class's `background = true` (or a shim's, or `lt run

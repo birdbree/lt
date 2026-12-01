@@ -801,6 +801,24 @@ fn level(
     Ok((t, lines))
 }
 
+/// Where a project's file not allowed sets classes of the queue, held back: what is said of it
+/// (the files, and `lt allow`), at a run that queues and by `lt queue`.
+pub fn classes_held(m: &Merged) -> Option<String> {
+    let mut files: Vec<String> = vec![];
+    for h in m.held.iter().filter(|h| h.why == trust::CLASSES) {
+        let f = h.path.display().to_string();
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    (!files.is_empty()).then(|| {
+        format!(
+            "the queue's classes in {} wait for `lt allow` (a project's file not allowed sets no class)",
+            files.join(" and ")
+        )
+    })
+}
+
 /// The classes a file not allowed set, emptied by the rule that holds back every key of them,
 /// taken out: an empty class is still a class, and would be found by its name.
 fn drop_emptied_classes(t: &mut Table) {
