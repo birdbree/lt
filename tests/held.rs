@@ -827,8 +827,11 @@ mod held {
         use sha2::Digest;
         sha2::Sha256::digest(text)
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+            .fold(String::new(), |mut hex, b| {
+                use std::fmt::Write;
+                let _ = write!(hex, "{b:02x}");
+                hex
+            })
     }
 
     fn hold_with_notes(p: &Project, notes: &str) -> common::Out {
