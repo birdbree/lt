@@ -1417,3 +1417,80 @@ fn classes_held_back_are_said_where_a_run_is_not_quiet_and_by_queue_and_doctor()
     let doctor = p.ok(&["doctor", "--only", "trust.held"]);
     assert!(doctor.contains("queue.classes.many.kinds"), "{doctor}");
 }
+
+/// A user's own class `beside` a class only a file not allowed defines: that entry is passed
+/// over and said where held-back classes are said, naming the user's file and the project's;
+/// every command still runs (1.0 ran it). A `beside` naming a class no file defines is refused,
+/// naming the file it is written in.
+#[test]
+fn beside_a_class_held_back_is_passed_over_and_beside_none_is_refused_where_written() {
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.classes.mine]\nkinds = [\"ci\"]\n",
+    ));
+    users(
+        &p,
+        "[queue.classes.heavy]\nkinds = [\"build\"]\nbeside = { mine = {} }\n",
+    );
+    let user = p.path().join(".user-config/linear-time/config.toml");
+    let project = p.path().join("linear-time.toml");
+    let o = p.run(&["run", "build", "--queue", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let listing = p.ok(&["queue"]);
+    assert!(
+        listing.contains("beside")
+            && listing.contains(&user.display().to_string())
+            && listing.contains(&project.display().to_string()),
+        "{listing}"
+    );
+    users(
+        &p,
+        "[queue.classes.heavy]\nkinds = [\"build\"]\nbeside = { nowhere = {} }\n",
+    );
+    let o = p.run(&["run", "build", "--queue", "--", "true"], None);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains(&user.display().to_string()) && o.stderr.contains("nowhere"),
+        "{}",
+        o.stderr
+    );
+}
+
+/// The notice is said once a file and its content (a mark in the user's state), so a person who
+/// read the file and chose not to allow it is not told at every run; changed, it is said again.
+/// `lt queue` says it every time, in its JSON too.
+#[test]
+fn the_notice_is_said_once_a_file_and_content_and_lt_queue_says_it_each_time() {
+    let p = Project::new(Some(MANY));
+    let told = |p: &Project| {
+        let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o.stderr.contains("wait for `lt allow`")
+    };
+    assert!(told(&p), "the first run is told");
+    assert!(!told(&p), "the second is not");
+    p.write("linear-time.toml", &format!("{MANY}# changed\n"));
+    assert!(told(&p), "a changed file is told again");
+    assert!(!told(&p));
+    for _ in 0..2 {
+        assert!(p.ok(&["queue"]).contains("wait for `lt allow`"));
+        let json = p.ok(&["queue", "--json"]);
+        assert!(json.contains("classes_held"), "{json}");
+    }
+}
+
+/// A class named on the command line that only a file not allowed defines is said to wait for
+/// `lt allow`, naming the file, not taken for a misspelling. (It is not a class meanwhile: the
+/// classes such a file set are taken out whole, so the name finds none.)
+#[test]
+fn a_class_named_that_waits_for_allow_is_said_so() {
+    let p = Project::new(Some(MANY));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue=many", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("the class many waits for `lt allow`") && o.stderr.contains(&file),
+        "{}",
+        o.stderr
+    );
+    assert!(!o.stderr.contains("no class \"many\""), "{}", o.stderr);
+}
