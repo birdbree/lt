@@ -216,20 +216,14 @@ pub fn keep(n: u64, window: Option<&str>, words: Option<&Path>) {
     let started = find().and_then(|at| {
         let a = args(n, Some(&me));
         let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-        let into = match words {
-            Some(w) => {
-                use std::os::unix::fs::OpenOptionsExt;
-                // write: the keeper's words, in the held run's own directory, the user's alone
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(0o600)
-                    .open(w)
-                    .map_or_else(|_| Stdio::null(), Stdio::from)
-            }
-            None => Stdio::null(),
-        };
+        // Begun again at each start: the last start's words go, and lt's own rule for a
+        // child's output makes the file (the user's alone, never through a link).
+        let into = words
+            .and_then(|w| {
+                let _ = crate::fsutil::remove(w);
+                crate::fsutil::open_append(w).ok()
+            })
+            .map_or_else(Stdio::null, Stdio::from);
         let mut child = command(&at, &refs, into)
             .spawn()
             .map_err(|e| format!("{} could not be started: {e}", at.display()))?;
