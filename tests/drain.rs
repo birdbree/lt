@@ -3392,9 +3392,8 @@ fn keep_awake_holds_for_a_run_started_by_hand_at_a_terminal() {
         .stderr(Stdio::piped());
     let o = finish(c.spawn().expect("script, to give the run a terminal"));
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    until("the keeper started and ended", || {
-        keeper_log(&p).contains(&"ended".to_string())
-    });
+    // The terminal's end hangs up its foreground group, the keeper with it: started is enough.
+    until("the keeper started", || !keeper_log(&p).is_empty());
     let said = format!("{}{}", o.stdout, o.stderr);
     assert!(said.contains("kept awake"), "{said}");
 }
