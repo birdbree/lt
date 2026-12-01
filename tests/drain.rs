@@ -633,3 +633,95 @@ fn a_later_lts_run_is_set_aside_by_cancel_force() {
             .contains("--force is for a run this lt cannot read whole")
     );
 }
+
+/// Hold from `sub` and return the project, with `sub` made and the run held there (its command
+/// writes `marker` where it runs).
+fn held_in_sub() -> Project {
+    let p = project(NIGHT);
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = p.run_at(
+        &sub,
+        &["queue", "hold", "--for", "in sub", "ci", "--", "touch", "marker"],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    p
+}
+
+/// A held run's directory replaced by a link that leads out of the checkout (a pull can do
+/// it): never run there, and not left held to be tried at every opening: it leaves, `why:
+/// "outside"`, and `show` and the drain say so.
+#[test]
+fn a_directory_that_now_leads_outside_is_never_run() {
+    let p = held_in_sub();
+    let elsewhere = Project::new(None);
+    std::fs::remove_dir(p.path().join("sub")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), p.path().join("sub")).unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert!(
+        o.stdout.contains("#1 left: its directory sub now leads outside the project"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    assert!(!elsewhere.path().join("marker").exists(), "ran outside");
+    let left = left_lines(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["why"], "outside", "{left:?}");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: left"));
+    // Left: not tried again.
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert!(!o.stdout.contains("#1"), "{}", o.stdout);
+    assert_eq!(at(&p, IN_NIGHT, &["run", "--held-run", "1"]).code, 2);
+}
+
+/// A held run's directory gone (or no directory): never run; it leaves, `why: "gone"`.
+#[test]
+fn a_directory_gone_is_never_run() {
+    let p = held_in_sub();
+    std::fs::remove_dir(p.path().join("sub")).unwrap();
+    std::fs::write(p.path().join("sub"), "a file now").unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert!(
+        o.stdout.contains("#1 left: its directory sub is gone"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    assert_eq!(left_lines(&p)[0]["why"], "gone");
+    assert!(!p.path().join("marker").exists());
+}
+
+/// A link that stays inside the checkout is followed: the run runs in the resolved place.
+#[test]
+fn a_link_that_stays_inside_runs_where_it_leads() {
+    let p = held_in_sub();
+    std::fs::remove_dir(p.path().join("sub")).unwrap();
+    std::fs::create_dir(p.path().join("real")).unwrap();
+    std::os::unix::fs::symlink(p.path().join("real"), p.path().join("sub")).unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(p.path().join("real/marker").exists(), "{}", o.stdout);
+}
+
+/// The child reads the held run's checkout's configuration, never one found from its
+/// working directory: a project file that has appeared in `sub` since changes nothing, and
+/// the run is kept in the checkout's own record.
+#[test]
+fn the_child_reads_its_checkouts_configuration_not_its_directorys() {
+    let p = held_in_sub();
+    std::fs::write(
+        p.path().join("sub/linear-time.toml"),
+        "root = true\n[time]\nzone = \"UTC\"\n",
+    )
+    .unwrap();
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(p.path().join("sub/marker").exists());
+    assert!(
+        p.lines("runs").iter().any(|l| l["held"] == 1),
+        "the run kept in the checkout's own record"
+    );
+    assert!(!p.path().join("sub/.linear-time").exists(), "not in sub's");
+}
