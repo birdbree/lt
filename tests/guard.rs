@@ -318,6 +318,12 @@ const LET_BY: &[(&str, &str, usize, &str)] = &[
     // `name.rs`'s own short list: where a checked name becomes a path, and nowhere else.
     (
         "name.rs",
+        "PathBuf::from(text)",
+        1,
+        "an `InsideDir` being checked: its parts are read before it is kept, and refused unless each is plain",
+    ),
+    (
+        "name.rs",
         "dir.join(&self.0)",
         3,
         "a `Name`'s text (one file's name, by its rule), a `CopyFile`'s (made from constants and checked keys), or an `InsideDir`'s (plain parts alone, checked) in the directory given",
