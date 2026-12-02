@@ -1192,10 +1192,11 @@ mod tests {
                 let held = forms
                     .iter()
                     .any(|(f, w)| !matches!(w, When::Never) && covers(f, &k));
-                if held && !REFUSED.iter().any(|(r, _)| covers(r, &k)) {
-                    if let Err(k) = named(&k) {
-                        missing.push(k);
-                    }
+                if held
+                    && !REFUSED.iter().any(|(r, _)| covers(r, &k))
+                    && let Err(k) = named(&k)
+                {
+                    missing.push(k);
                 }
             }
         }
