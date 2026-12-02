@@ -117,8 +117,10 @@ applied: the run goes now, with one line naming the file and `lt allow`, and `lt
 says the same. A file not allowed could otherwise move a run of yours into your deferring class
 in many ways (a shim's kind or queue, timing turned on, the queue turned on, a pattern that
 redacts a kind, the zone the window is read in, the record an estimate reads), and a run moved
-from now to a window starts there unattended. Once a project is allowed it is trusted in full,
-the runs its record holds included: a `when` class reads estimates from that record.
+from now to a window starts there unattended. Allowing a project trusts its record too: the runs it
+commits to `.linear-time/runs/`, later ones included, are what estimates are made from, so runs
+it commits after you allowed it can move one of yours into a class that defers by expected
+length (`when`), with no new `lt allow`.
 
 The held run keeps what a hold keeps (its directory, `PATH`, the variables `[queue.held] env`
 names, the configuration), with its group, its `--units` and `--note`, and the class it named

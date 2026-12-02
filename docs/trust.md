@@ -91,6 +91,14 @@ directory's) you have allowed: a window that a file never allowed sets or change
 nothing by a drain, which refuses it, naming the file and `lt allow`; and a drain refuses to
 run under a file you allowed that has changed since ([held runs](queue/held.md)).
 
+**A run deferred to a window.** A class's `defer` holds a run of yours for a window in place of
+running it, so no run is deferred while any linear-time file that applies to it (the project's,
+a directory's, with the shims file beside each) is not allowed, or has changed since: the run
+goes now, naming the file. Allowing a project trusts its record too, which `lt allow` does not
+read: runs the project commits to its record later, after you allowed it, can move one of yours
+into a class that defers by expected length (`when`), and nothing asks you again
+([deferred by its class](queue/held.md#deferred-by-its-class)).
+
 "Outside the project" is asked of the file
 system, links followed: a data directory or a files tracker's `dir` that is a link leading
 out of the project waits for `lt allow` like any other. Until then those are held back, and
