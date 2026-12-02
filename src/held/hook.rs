@@ -258,3 +258,45 @@ pub fn show_line(state: &Path, e: &Entry) -> Option<String> {
         }
     })
 }
+
+/// `lt doctor`'s word on `on_end`: a program it cannot find (an absolute path that is no
+/// runnable file, or a bare name in no absolute `PATH` directory, past lt's shims). A path
+/// relative to the root is not looked at here.
+pub fn doctor(id: &'static str, c: &Config) -> Vec<crate::doctor::Finding> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(program) = c.queue.held_on_end.as_ref().and_then(|w| w.first()) else {
+        return vec![];
+    };
+    let runnable = |m: std::io::Result<std::fs::Metadata>| {
+        m.is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    let found = if program.starts_with('/') {
+        runnable(std::fs::metadata(program))
+    } else if program.contains('/') {
+        true
+    } else {
+        let lt = crate::shims::lt_exe().unwrap_or_default();
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| d.is_absolute())
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|f| f.file_name().to_str() == Some(program.as_str()))
+            .any(|f| {
+                runnable(std::fs::metadata(f.path())) && !crate::shims::is_shim(&f.path(), &lt)
+            })
+    };
+    if found {
+        return vec![];
+    }
+    vec![
+        crate::doctor::Finding::warn(
+            id,
+            format!("[queue.held] on_end's program {program:?} is not found here"),
+            "each held run's end tries to run it, and says it could not be started",
+        )
+        .fix("put the program on PATH, or name it by its absolute path"),
+    ]
+}

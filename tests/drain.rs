@@ -5327,3 +5327,28 @@ fn no_placeholder_value_begins_a_hooks_argument_with_a_dash() {
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert_eq!(hook_calls(&q)[0][0], "--to=-rf");
 }
+
+/// `lt doctor` warns where `on_end`'s program is not found, and not where it is.
+#[test]
+fn doctor_warns_where_the_hooks_program_is_not_found() {
+    let p = hooked_project(r#""{id}""#, HOOK);
+    let found = doctor_says(&p, common::NOW, "held.windows");
+    assert!(
+        !found
+            .iter()
+            .any(|f| f["what"].as_str().is_some_and(|w| w.contains("on_end"))),
+        "{found:?}"
+    );
+    p.write(
+        "linear-time.toml",
+        &format!("root = true\n{NIGHT}[queue.held]\non_end = [\"/nowhere/hook\", \"{{id}}\"]\n"),
+    );
+    p.ok(&["allow", "--yes"]);
+    let found = doctor_says(&p, common::NOW, "held.windows");
+    assert!(
+        found.iter().any(|f| f["what"]
+            .as_str()
+            .is_some_and(|w| w.contains("on_end's program \"/nowhere/hook\" is not found"))),
+        "{found:?}"
+    );
+}
