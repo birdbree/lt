@@ -146,7 +146,10 @@ keeps are what a version number promises.
   of day or pattern, a name's or a path's form) is checked in each file wherever it is read,
   whether or not the key waits for `lt allow`; and `lt allow` reads the configuration as allowing
   would leave it, refusing (`not allowed: ...`, nothing allowed) where any command would then
-  refuse it, a name one key gives another included. 1.0 judged some values only once they
+  refuse it for what the file says (a name one key gives another included) or for where a path
+  it names leads at that moment (a notes template that is a link out of the project); a path
+  not there yet is said in a line, and allowed. What is on disk may change after, and the
+  command that reads it says so then. 1.0 judged some values only once they
   applied, so a file 1.0 ran with is now refused at once where it holds one of these, malformed:
   a key held back from a file not yet allowed (a tracker's `repo`, `kind`, `mark` or `refuse`,
   `retry.factor` below 1, a `[timer.log.redact]` pattern, `[timer.model] share`), or any key of

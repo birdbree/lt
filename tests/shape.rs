@@ -509,8 +509,8 @@ const SAMPLES: &[Sample] = &[
         "[queue.classes.c]\nbeside.nowhere = {}\n",
     ),
     c(
-        "queue.classes.*.beside.*.env",
-        "[queue.classes.c]\nbeside.c.env = 5\n",
+        "queue.classes.*.beside.*.env.*",
+        "[queue.classes.c]\nbeside.c.env.X = 5\n",
     ),
     c("queue.classes.*.kinds", "[queue.classes.c]\nkinds = 5\n"),
     c("queue.classes.*.calls", "[queue.classes.c]\ncalls = 5\n"),

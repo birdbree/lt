@@ -5,8 +5,11 @@
 //! combined are built with. It is run wherever a file is read, before trust holds anything back,
 //! so a key that waits for `lt allow` is said malformed at once and never allowed so. What only
 //! the levels combined can judge (a name another key must match, a window's `from` and `until`
-//! together, a tracker's `kind` with its `repo` or `dir`, where a path leads) is judged once they
-//! are combined, and by `lt allow` as they would stand once it allows.
+//! together, a tracker's `kind` with its `repo` or `dir`) is judged once they are combined, and
+//! by `lt allow` as they would stand once it allows; where a path a key names leads is judged by
+//! `lt allow` as it is that moment, and again by the command that reads it (the disk may change
+//! after). So `lt allow` accepts no file a later command refuses for what the file says, or for
+//! where the paths it names lead when it is allowed.
 
 use std::path::{Path, PathBuf};
 
@@ -77,9 +80,39 @@ pub fn allowable(files: &[PathBuf], whole: crate::levels::Merged) -> Result<()> 
         }
     }
     let c = super::built(whole)?;
-    let shims = crate::shims::Effective::load(c)?;
-    for d in shims.defs.values() {
-        d.queue_ask()?;
+    // Where a key names a file, as the command that reads it judges it: a file not there yet
+    // is said, and allowed (it may be written after).
+    if let Some(t) = &c.queue.held_notes_template {
+        let (named, there) = template_at(&c.root, t)?;
+        if there.is_none() {
+            println!(
+                "{}: [queue.held] notes_template = {t:?} is not there: a hold with notes is refused until it is",
+                named.display()
+            );
+        }
     }
+    // The shims laid together, as every command that reads them lays them (two names one
+    // file where case is not told apart); each one's queue keys were read with its file.
+    crate::shims::Effective::load(c)?;
     Ok(())
+}
+
+/// Where `[queue.held] notes_template` (`t`) leads from the project's root: the path it names,
+/// and the file, links followed, where it is there (None where it is not). Refused where it
+/// leads outside the project. Asked by `lt allow` and by each command that reads the template.
+pub fn template_at(root: &Path, t: &str) -> Result<(PathBuf, Option<PathBuf>)> {
+    let outside = || {
+        Error(format!(
+            "[queue.held] notes_template = {t:?} leads outside the project: a template is a file inside it, relative to its root"
+        ))
+    };
+    let inside = crate::name::InsideDir::checked(t).map_err(|_| outside())?;
+    let real_root = std::fs::canonicalize(root).map_err(|e| crate::error::io(root, &e))?;
+    let at = inside.path_in(root);
+    match std::fs::canonicalize(&at) {
+        Ok(real) if real.starts_with(&real_root) => Ok((at, Some(real))),
+        Ok(_) => Err(outside()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((at, None)),
+        Err(e) => Err(crate::error::io(&at, &e)),
+    }
 }

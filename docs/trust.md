@@ -107,8 +107,11 @@ is checked as the file is read, held back or not, so a malformed value is refuse
 command at once, naming its file and key, never first on the day the file is allowed. And `lt
 allow` reads the configuration as allowing would leave it before it asks: where any command
 would then refuse it (a value malformed, a class's `defer` naming no window, `[issues] default`
-naming no tracker, a shims file that does not read), it says why, beginning `not allowed:`, and
-allows nothing. So no file `lt allow` accepts is refused by the next command.
+naming no tracker, a shims file that does not read, a notes template that is a link leading out
+of the project), it says why, beginning `not allowed:`, and allows nothing; a file a key names
+that is not there yet is said in a line, and allowed. So no file `lt allow` accepts is refused
+by a later command for what it says, or for where its paths lead when it was allowed: what is on
+disk may change after, and the command that reads it then says so.
 
 "Outside the project" is asked of the file
 system, links followed: a data directory or a files tracker's `dir` that is a link leading
