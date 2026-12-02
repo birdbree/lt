@@ -27,7 +27,8 @@ pub enum Verdict {
     Off { window: String, why: &'static str },
     /// Run: held runs are off here (`[queue.held] enabled = false`).
     HeldOff { window: String },
-    /// Run: the window is set or changed by a file not allowed, so its `defer` waits with it.
+    /// Run: a linear-time file that applies here (the project's, a directory's, with the
+    /// shims file beside each) is not allowed, so `defer` waits for it.
     NotAllowed { window: String, file: PathBuf },
 }
 
@@ -42,7 +43,7 @@ pub fn verdict(c: &Config, clock: &Clock, class: Option<&Class>, ask: &DeferAsk)
     if c.queue.held_off {
         return Verdict::HeldOff { window };
     }
-    if let Some(file) = super::window_not_allowed(c, &window) {
+    if let Some(file) = not_allowed_here(c) {
         return Verdict::NotAllowed { window, file };
     }
     let now = clock.epoch();
@@ -57,6 +58,19 @@ pub fn verdict(c: &Config, clock: &Clock, class: Option<&Class>, ask: &DeferAsk)
     } else {
         Verdict::Hold { window }
     }
+}
+
+/// The first linear-time file that applies here, but the user's own, that is not allowed (or
+/// changed since it was): its shims file is allowed with it. While one is, no run is deferred:
+/// what such a file says could otherwise move a run of the user's into a deferring class (a
+/// shim's kind or queue, the queue turned on, a pattern that redacts a kind, the zone, the
+/// record an estimate reads), and a run moved from now to a window starts unattended.
+fn not_allowed_here(c: &Config) -> Option<PathBuf> {
+    c.levels
+        .files
+        .iter()
+        .find(|f| f.kind != crate::levels::Kind::User && !f.trusted)
+        .map(|f| f.path.clone())
 }
 
 impl Verdict {
@@ -81,7 +95,7 @@ impl Verdict {
                 window,
                 false,
                 format!(
-                    "not applied (the window is set or changed by {}, which is not allowed: `lt allow`)",
+                    "not applied ({} applies here and is not allowed: `lt allow`)",
                     file.display()
                 ),
             ),
@@ -128,7 +142,7 @@ pub fn at_start(
         Verdict::NotAllowed { window, file } => {
             if speaks {
                 say(&format!(
-                    "lt: the class {class} defers its runs to the window {window}, which {} sets or changes and is not allowed: this run goes now (read the file, then `lt allow`)",
+                    "lt: the class {class} defers its runs to the window {window}, but {} applies here and is not allowed: this run goes now (read it and the shims file beside it, then `lt allow`)",
                     file.display()
                 ));
             }

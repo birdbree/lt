@@ -81,7 +81,7 @@ a key in no row applies at once:
 | shims | `shims.NAME.skip` | it changes what a farther level set, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.nested` | it is `"pass"`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.group` | it changes what a farther level set, of a `shims.NAME` a farther level sets | puts a farther level's shim's runs in another group |
-| shims | `shims.NAME.kind` | it changes what a farther level set, of a `shims.NAME` a farther level sets | gives a farther level's shim's runs another kind, which a class may not match |
+| shims | `shims.NAME.kind` | it changes what a farther level set, of a `shims.NAME` a farther level sets | gives a farther level's shim's runs another kind, by which a class may make them wait or defer them |
 | shims | `groups.NAME.enabled` | it is `false` | switches off every shim of the group, whichever level defines it |
 
 **A window, for a drain.** A `queue.windows.NAME` that no farther level sets applies at once,

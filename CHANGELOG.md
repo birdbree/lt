@@ -73,7 +73,8 @@ keeps are what a version number promises.
   for, and a shim's `defer = false` (`--no-defer`) never defers its calls. A held run's own start
   and a run nested in another are never deferred. The held run keeps its `--units`, `--note` and
   the class it named; a run with no kind is held with none. `lt config --for` says whether
-  `defer` would hold a run now.
+  `defer` would hold a run now. A run is deferred only where every linear-time file that
+  applies to it is allowed (or there is none); otherwise it goes now, naming the file.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

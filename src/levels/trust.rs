@@ -573,7 +573,7 @@ pub const SHIMS: &[Rule] = &[
     rule(
         "shims.*.kind",
         Changed,
-        "gives a farther level's shim's runs another kind, which a class may not match",
+        "gives a farther level's shim's runs another kind, by which a class may make them wait or defer them",
     )
     .within("shims.*"),
     rule(
