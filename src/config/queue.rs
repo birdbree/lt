@@ -111,6 +111,7 @@ pub(super) fn queues_of(
         held_notes: notes_asked(q.held.notes.as_deref(), at)?,
         held_notes_headings: q.held.notes_headings.clone().unwrap_or_default(),
         held_notes_template: q.held.notes_template.clone(),
+        held_on_end: q.held.on_end.clone(),
     })
 }
 

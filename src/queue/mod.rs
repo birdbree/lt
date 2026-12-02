@@ -204,6 +204,8 @@ pub struct Queues {
     pub held_notes_headings: Vec<String>,
     /// `[queue.held] notes_template`: a file inside the project, relative to its root.
     pub held_notes_template: Option<String>,
+    /// `[queue.held] on_end`: the program and its words, run after each held run's attempt ends.
+    pub held_on_end: Option<Vec<String>>,
 }
 
 /// `[queue.held] notes`: whether `lt queue hold` takes `--notes`, and must.
