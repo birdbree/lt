@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! `lt await` on runs held for later: each held run of this checkout as a run to wait on
+//! (`#N`), a run its class deferred found by its own id, and a window waited on to its opening
+//! or to its runs' end.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::read::{HeldNow, Known};
+use super::{MAX_PASSED, NOT_FOUND, Past, STILL_GOING};
+use crate::cli::AwaitUntil;
+use crate::clock::Clock;
+use crate::config::Config;
+use crate::held::{Entry, State};
+use crate::timer::Timer;
+
+/// Each held run of this checkout into `runs`: as `#N`, and, where its class deferred it, by
+/// the id its run had. A held run going takes its start line's (its attempt's) facts.
+pub(super) fn add(c: &Config, clock: &Clock, runs: &mut BTreeMap<String, Known>) {
+    let entries = crate::held::list(&c.state_dir).unwrap_or_default();
+    let ends = plan_ends(c, clock, &entries);
+    for e in &entries {
+        let n = e.run.id;
+        let kind = e.run.kind_words().to_string();
+        let running = e.events.iter().rev().find(|v| v.event == "running");
+        let now = held_now(e, running, ends.get(&n).copied());
+        let mut k = running
+            .and_then(|r| attempt_of(runs, n, r.t))
+            .unwrap_or_default();
+        k.run_id = (!k.id.is_empty()).then(|| k.id.clone());
+        k.id = format!("#{n}");
+        k.kind.clone_from(&kind);
+        k.here = false;
+        k.running = running.map(|r| (r.t, r.more.get("estimated").and_then(|v| v.as_f64())));
+        k.held = Some(now);
+        runs.insert(k.id.clone(), k);
+        // A deferred run, by its own id: it will not run now, and says where it went.
+        if e.state == State::Held
+            && let Some(rid) = e.run.deferred.as_ref().and_then(|d| d.run.clone())
+        {
+            let k = runs.entry(rid.clone()).or_insert_with(|| Known::named(rid));
+            k.kind.clone_from(&kind);
+            k.here = true;
+            k.added = Some(e.run.added);
+            k.held = Some(HeldNow::Deferred {
+                n,
+                window: e.run.window.clone(),
+            });
+        }
+    }
+}
+
+/// The start line of a held run's attempt begun at `t` (its `running` line): the newest start
+/// line naming the run, begun no earlier than a minute before.
+fn attempt_of(runs: &BTreeMap<String, Known>, n: u64, t: f64) -> Option<Known> {
+    runs.values()
+        .filter(|k| {
+            k.start.as_ref().is_some_and(|s| {
+                s["held"].as_u64() == Some(n) && s["t0"].as_f64().is_some_and(|t0| t0 >= t - 60.0)
+            })
+        })
+        .max_by(|a, b| super::read::later_of(a, b))
+        .cloned()
+}
+
+/// Where a held run stands, from its events.
+fn held_now(
+    e: &Entry,
+    running: Option<&crate::held::Event>,
+    end: Option<(f64, Option<f64>)>,
+) -> HeldNow {
+    let last = |name: &str| e.events.iter().rev().find(|v| v.event == name);
+    match &e.state {
+        State::Held => HeldNow::Held {
+            window: e.run.window.clone(),
+            end,
+        },
+        State::Running => HeldNow::Running,
+        State::Ended => {
+            let ended = last("ended");
+            let num = |k: &str| ended.and_then(|v| v.more.get(k)).and_then(|x| x.as_f64());
+            HeldNow::Ended {
+                exit: ended
+                    .and_then(|v| v.more.get("exit"))
+                    .and_then(serde_json::Value::as_i64)
+                    .map(|x| x as i32),
+                t0: running.map(|r| r.t),
+                t1: ended.map(|v| v.t),
+                minutes: num("minutes"),
+            }
+        }
+        State::Stopped => HeldNow::Stopped {
+            by: last("stopped").and_then(|v| v.by.clone()),
+        },
+        State::Cancelled => HeldNow::Over {
+            why: "was cancelled".into(),
+        },
+        State::Left => HeldNow::Over {
+            why: format!(
+                "left for good ({})",
+                last("left")
+                    .and_then(|v| v.more.get("why"))
+                    .and_then(|w| w.as_str())
+                    .unwrap_or("left")
+            ),
+        },
+        State::SetAside => HeldNow::Over {
+            why: "was set aside".into(),
+        },
+        other => HeldNow::Over {
+            why: other.alone_words(),
+        },
+    }
+}
+
+/// When each run still held is planned to end, and its estimate, by its window's plan as it
+/// stands now: only where every run before it has an estimate and it starts before `until`.
+fn plan_ends(c: &Config, clock: &Clock, entries: &[Entry]) -> BTreeMap<u64, (f64, Option<f64>)> {
+    let mut out = BTreeMap::new();
+    let now = clock.epoch();
+    let Ok(mut t) = Timer::new(c.clone()) else {
+        return out;
+    };
+    // An estimate here keeps no model: `lt await` writes nothing.
+    t.keep_model = false;
+    for w in c.queue.windows.values() {
+        if !entries
+            .iter()
+            .any(|e| e.state == State::Held && e.run.window == w.name)
+        {
+            continue;
+        }
+        let Some(opening) = w.opening(clock, now) else {
+            continue;
+        };
+        let plan = crate::held::plan::plan(w, opening, now, entries, clock, |r| {
+            let command = r.kind.is_none().then_some(r.argv.as_slice());
+            t.estimate_best(r.kind.as_deref(), r.units, command, false)
+        });
+        for (i, row) in plan.rows.iter().enumerate() {
+            let known_before = plan.rows[..i].iter().all(|x| x.minutes.is_some());
+            if known_before && row.minutes.is_some() && row.start <= plan.until {
+                out.insert(row.id, (row.end, row.minutes));
+            }
+        }
+    }
+    out
+}
+
+/// The plan's end of a window's runs still held, where every one has an estimate.
+fn window_end(c: &Config, clock: &Clock, name: &str, entries: &[Entry]) -> Option<f64> {
+    let ends = plan_ends(c, clock, entries);
+    let mine: Vec<u64> = entries
+        .iter()
+        .filter(|e| e.state == State::Held && e.run.window == name)
+        .map(|e| e.run.id)
+        .collect();
+    if mine.is_empty() || mine.iter().any(|n| !ends.contains_key(n)) {
+        return None;
+    }
+    mine.iter()
+        .filter_map(|n| ends.get(n))
+        .map(|e| e.0)
+        .reduce(f64::max)
+}
+
+/// What a wait on a window was asked.
+pub(super) struct WindowAsk<'a> {
+    pub(super) name: &'a str,
+    pub(super) until: AwaitUntil,
+    pub(super) max: Duration,
+    pub(super) past: Option<Past>,
+    pub(super) json: bool,
+}
+
+/// `lt await --window W`: to its opening (`started`), to its runs' end (`ended`; the drain of
+/// an opening seen open has ended once its `until` has passed with nothing going), or to its
+/// plan's end (`estimate`). Its exit.
+pub(super) fn wait_window(c: &Config, clock: &Clock, ask: &WindowAsk) -> i32 {
+    let Some(w) = c.queue.windows.get(ask.name) else {
+        let names: Vec<&str> = c.queue.windows.keys().map(String::as_str).collect();
+        println!(
+            "not found: no window {:?}; the windows are {}",
+            ask.name,
+            if names.is_empty() {
+                "none".to_string()
+            } else {
+                names.join(", ")
+            }
+        );
+        return NOT_FOUND;
+    };
+    let begun = Instant::now();
+    let mut entries = crate::held::list(&c.state_dir).unwrap_or_default();
+    let mut read_at = Instant::now();
+    let mut end = window_end(c, clock, ask.name, &entries);
+    let mut open_until: Option<f64> = None;
+    loop {
+        let now = clock.epoch();
+        let opening = w.opening(clock, now);
+        let open = opening.is_some_and(|o| o.open <= now);
+        if open {
+            open_until = opening.map(|o| o.until);
+        }
+        let mine = entries.iter().filter(|e| e.run.window == ask.name);
+        let going = mine.clone().filter(|e| e.state == State::Running).count();
+        let held = mine.clone().filter(|e| e.state == State::Held).count();
+        let ended = mine.filter(|e| e.state == State::Ended).count();
+        let at = |t: f64| clock.show(t, None);
+        let said = if ask.until == AwaitUntil::Started && (open || going > 0) {
+            Some((
+                "opened",
+                0,
+                format!(
+                    "opened: the window {} at {} (open until {})",
+                    ask.name,
+                    at(opening.map_or(now, |o| o.open)),
+                    at(opening.map_or(now, |o| o.until))
+                ),
+            ))
+        } else if ask.until != AwaitUntil::Started && going == 0 && held == 0 {
+            Some((
+                "over",
+                0,
+                format!(
+                    "over: the window {}: nothing of it is held or going ({ended} ended)",
+                    ask.name
+                ),
+            ))
+        } else if ask.until != AwaitUntil::Started
+            && going == 0
+            && let Some(u) = open_until.filter(|u| now >= *u)
+        {
+            Some((
+                "closed",
+                0,
+                format!(
+                    "closed: the window {} closed at {}; {held} still held for its next opening",
+                    ask.name,
+                    at(u)
+                ),
+            ))
+        } else if begun.elapsed() >= ask.max {
+            let state = if open || going > 0 {
+                format!("open, {going} going and {held} held")
+            } else {
+                format!(
+                    "{held} held, opening {}",
+                    opening.map_or_else(|| "on no day".into(), |o| at(o.open))
+                )
+            };
+            Some((
+                "max",
+                MAX_PASSED,
+                format!("the wait's maximum passed: the window {} {state}", ask.name),
+            ))
+        } else if ask.until == AwaitUntil::Estimate
+            && let Some(e) = end
+            && now
+                >= e + ask.past.map_or(0.0, |p| {
+                    // A share is of the plan's length, from the opening to its end.
+                    p.seconds(opening.map_or(0.0, |o| ((e - o.open) / 60.0).max(0.0)))
+                })
+        {
+            Some((
+                "still going",
+                STILL_GOING,
+                format!(
+                    "still going: the window {}, past its plan's end ({}): {going} going, {held} held",
+                    ask.name,
+                    at(e)
+                ),
+            ))
+        } else {
+            None
+        };
+        if let Some((why, code, line)) = said {
+            if ask.json {
+                println!(
+                    "{}",
+                    json!({"why": why, "exit": code, "window": ask.name, "going": going, "held": held, "ended": ended})
+                );
+            } else {
+                println!("{line}");
+            }
+            return code;
+        }
+        std::thread::sleep(
+            super::CHECK
+                .min(ask.max.saturating_sub(begun.elapsed()))
+                .max(Duration::from_millis(10)),
+        );
+        if read_at.elapsed() >= Duration::from_secs(2) {
+            entries = crate::held::list(&c.state_dir).unwrap_or_default();
+            end = window_end(c, clock, ask.name, &entries);
+            read_at = Instant::now();
+        }
+    }
+}
