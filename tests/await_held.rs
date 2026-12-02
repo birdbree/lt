@@ -331,16 +331,19 @@ fn a_run_being_stopped_is_going_until_its_attempt_is_over() {
 /// leaves none in the cache.
 #[test]
 fn awaiting_a_held_run_keeps_no_model() {
-    let p = project("");
+    let p = project(DEFER);
     for _ in 0..3 {
         p.made_up(MadeUp {
             units: Some(4.0),
             ..MadeUp::kind("ci", 2.0)
         });
     }
-    p.ok(&[
-        "queue", "hold", "--for", "a test", "--units", "4", "ci", "--", "true",
-    ]);
+    // Held by its class's deferral, which keeps its units.
+    assert_eq!(
+        p.run(&["run", "ci", "--units", "4", "--", "true"], None)
+            .code,
+        77
+    );
     let model = p
         .path()
         .join(".user-cache/linear-time/projects")
