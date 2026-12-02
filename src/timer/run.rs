@@ -438,28 +438,39 @@ fn foreground() -> bool {
 /// The mark in the checkout's state of what was last said at a run of classes held back.
 const CLASSES_SAID: &str = "classes-said";
 
-/// Where the run whose nested runs were last told they do not queue is kept: its process group
-/// and when that group's leader started.
+/// Where the runs whose nested runs were last told they do not queue are kept: each by its
+/// process group and when that group's leader started, one a line, the newest last.
 const NESTED_SAID: &str = "nested-said";
+
+/// How many outer runs `nested-said` remembers: more than run at once in one checkout.
+const NESTED_KEPT: usize = 16;
 
 /// Whether a nested run asked to queue is the first inside its outer run to say it does not:
 /// the outer run is known by the process group its command was given (lt gives it one of its own
 /// off a terminal; at a terminal's foreground it is the job's), with when its leader started, so
-/// a group number used again is another run. Kept in the checkout's state; a race may say it
-/// twice, never not at all.
+/// a group number used again is another run. The last `NESTED_KEPT` outer runs told are kept in
+/// the checkout's state, so runs going at once are each told once. Where the leader's start
+/// cannot be read, nothing is kept and it is said each time: a group number alone could be
+/// another run's later. A race may say it twice; it is never left unsaid.
 fn nested_not_yet_said(c: &crate::config::Config) -> bool {
     // SAFETY: getpgrp only reads this process's group.
     let group = unsafe { libc::getpgrp() };
-    let started = u32::try_from(group)
+    let Some(started) = u32::try_from(group)
         .ok()
         .and_then(fsutil::process_started)
-        .map_or_else(String::new, |t| t.to_string());
+    else {
+        return true;
+    };
     let key = format!("{group}:{started}");
     let at = c.state_dir.join(NESTED_SAID);
-    if std::fs::read_to_string(&at).is_ok_and(|s| s.trim() == key) {
+    let text = std::fs::read_to_string(&at).unwrap_or_default();
+    let mut kept: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    if kept.contains(&key.as_str()) {
         return false;
     }
-    let _ = fsutil::write_by_rename(&at, key.as_bytes());
+    kept.push(&key);
+    let from = kept.len().saturating_sub(NESTED_KEPT);
+    let _ = fsutil::write_by_rename(&at, kept[from..].join("\n").as_bytes());
     true
 }
 
