@@ -212,15 +212,21 @@ pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
 /// As `git`, given until `deadline`: past it the command is stopped and None returned, so a
 /// slow repository never holds a run up.
 pub fn git_within(dir: &Path, args: &[&str], deadline: Instant) -> Option<String> {
-    use std::io::Read;
     use std::process::Stdio;
-    let mut child = own_git(dir)
+    let child = own_git(dir)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    read_within(child, deadline)
+}
+
+/// A child's standard output (piped), trimmed, where it ends well by `deadline`; past it the
+/// child is killed and reaped, and None returned.
+pub(super) fn read_within(mut child: std::process::Child, deadline: Instant) -> Option<String> {
+    use std::io::Read;
     let mut out = child.stdout.take()?;
     // Read as it comes, so a long answer never fills the pipe and stalls git.
     let reader = std::thread::spawn(move || {

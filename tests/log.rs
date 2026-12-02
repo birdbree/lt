@@ -1006,3 +1006,55 @@ fn a_line_that_is_no_run_is_passed_over_and_counted() {
         d.stdout
     );
 }
+
+/// A tree budget of nothing starts no git for the tree at all: a run's record keeps no `dirty`
+/// nor `changed_lines`, and git is never asked for them, however quickly it would answer. A
+/// stand-in git first on PATH notes each such call and passes every call to the real one.
+#[test]
+fn a_tree_budget_of_nothing_asks_git_nothing_for_the_tree() {
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
+    assert!(!real.is_empty(), "a git on PATH");
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[timer.log]\ntree_budget_ms = 0\n",
+    ));
+    git(&p, &["init", "-q"]);
+    p.write(".gitignore", ".linear-time/\n.user-*/\nbin/\nasked\n");
+    p.write("a.txt", "one\n");
+    git(&p, &["add", "-A"]);
+    git(&p, &["commit", "-qm", "one"]);
+    p.write("a.txt", "one\ntwo\n");
+    let asked = p.path().join("asked");
+    let bin = common::programs(
+        &p.path(),
+        &[(
+            "git",
+            &format!(
+                "case \" $* \" in *\" status \"*|*\" diff \"*) echo \"$*\" >> '{}';; esac\nexec '{real}' \"$@\"",
+                asked.display()
+            ),
+        )],
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut c = p.command(&["run", "b", "--", "true"]);
+    c.env("PATH", &path);
+    let o = c.output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let kept = kept_line(&p);
+    assert!(
+        kept.get("dirty").is_none() && kept.get("changed_lines").is_none(),
+        "{kept}"
+    );
+    assert!(
+        !asked.exists(),
+        "git was asked for the tree: {}",
+        std::fs::read_to_string(&asked).unwrap_or_default()
+    );
+}
