@@ -50,6 +50,21 @@ pub fn asker_var() -> Option<String> {
     crate::own_var("LINEAR_TIME_ASKER")
 }
 
+/// The attempt a run's outcome is of, which its marks name: the greatest of its starts'
+/// numbers (`running`), its `left` lines' and each closed retry's plus one. So a retry that never
+/// reaches its next start (cancelled before it, or left for good at it) is an attempt of its own,
+/// which no earlier mark covers. None where no attempt was made.
+pub fn outcome_attempt(events: &[super::Event]) -> Option<u64> {
+    events
+        .iter()
+        .filter_map(|e| match e.event.as_str() {
+            "running" | "left" => super::attempt_of(e),
+            "retried" => super::attempt_of(e).map(|k| k + 1),
+            _ => None,
+        })
+        .max()
+}
+
 /// Whether a run is over, as a report and an acknowledgement need: ended (lost too), stopped,
 /// left for good, cancelled or set aside. Held (left and held again too), going, or a later
 /// lt's are not.
@@ -174,6 +189,13 @@ pub fn cmd_report(c: &Config, id: &str, file: Option<&Path>, by: Option<&str>) -
         return Err(not_over(&e, "report"));
     }
     let dir = dir_of(&state, e.run.id)?;
+    // What it replaces, said: one report a run, whatever its attempt.
+    let replaced = report_of(&state, e.run.id, &read(&state, e.run.id))?.map(|r| {
+        r.mark.or(r.latest).and_then(|m| m.attempt).map_or_else(
+            || ", replacing the report kept".to_string(),
+            |k| format!(", replacing the report of attempt {k}"),
+        )
+    });
     // The text first, so a mark is never without the report it names.
     fsutil::write_by_rename_mode(&dir.join("report.md"), text.as_bytes(), 0o600)?;
     append(
@@ -183,11 +205,16 @@ pub fn cmd_report(c: &Config, id: &str, file: Option<&Path>, by: Option<&str>) -
             mark: REPORTED.into(),
             t: clock.epoch(),
             by: by.map(String::from),
-            attempt: super::current_attempt(&e.events),
+            attempt: outcome_attempt(&e.events),
             sha: Some(fsutil::sha256_hex(text.as_bytes())),
         },
     )?;
-    println!("{}'s report kept ({} lines)", e.tag(), text.lines().count());
+    println!(
+        "{}'s report kept ({} lines){}",
+        e.tag(),
+        text.lines().count(),
+        replaced.unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -200,7 +227,7 @@ pub fn cmd_ack(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
     if !over(&e.state) {
         return Err(not_over(&e, "acknowledge"));
     }
-    let k = super::current_attempt(&e.events);
+    let k = outcome_attempt(&e.events);
     let marks = read(&state, e.run.id);
     if let Some(m) = acked(&marks, k) {
         println!(
@@ -322,7 +349,7 @@ pub fn cmd_mine(c: &Config, asker: Option<&str>, unseen: bool, json: bool) -> Re
         if e.run.asker.as_deref() != Some(who.as_str()) {
             continue;
         }
-        let k = super::current_attempt(&e.events);
+        let k = outcome_attempt(&e.events);
         let marks = read(&c.state_dir, e.run.id);
         let acked = acked(&marks, k).cloned();
         let row = Mine {

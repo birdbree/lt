@@ -332,7 +332,8 @@ running, finds its results when it next looks:
 
 - `lt queue report N FILE [--by NAME]`: the watcher's account of a run that is over (ended,
   stopped, left for good or cancelled), kept whole with it (`report.md`, readable by you alone;
-  UTF-8 text, at most 256 KiB). One a run: a later report replaces it whole. It is refused for
+  UTF-8 text, at most 256 KiB). One a run: a later report replaces it whole, a later attempt's
+  too (the earlier text is gone; its mark and SHA-256 stay), and `report` says what it replaced. It is refused for
   a run still held or going. `lt queue report N` prints it whole, never redacted, as `notes N`
   prints notes; `show` says only its length, who reported and of which attempt. A report
   changed by hand since is still printed, and said to have changed.
@@ -360,7 +361,8 @@ the other: lt does not guess it from the group or the login. An agent that hands
 `LINEAR_TIME_ASKER` once and runs `lt queue mine --unseen` at the start of each session.
 
 **Marks, not events.** A report and an acknowledgement are kept beside the run
-(`marks.jsonl`: each with its time, who, and the attempt it is of; a report's with its
+(`marks.jsonl`: each with its time, who, and the attempt it is of, numbered by what came of
+it, so a retry cancelled before it started is an attempt of its own; a report's with its
 SHA-256), never in its history, so the run's state is read from its events alone, and an lt
 that does not know a mark reads the run as it is. The estimate a start was made with is kept on
 its `running` line; a run started by an earlier lt has none, and `mine` says so.
