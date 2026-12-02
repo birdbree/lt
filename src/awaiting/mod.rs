@@ -322,6 +322,8 @@ impl Wait<'_> {
     /// Whether this run's part of the wait is over, and how.
     fn done(&self, n: &Now) -> Option<Woke> {
         match n {
+            // Asked when it starts: one that has started and ended since is said as started.
+            Now::Ended { .. } if self.ask.until == AwaitUntil::Started => Some(Woke::Started),
             Now::Ended { .. } => Some(Woke::Ended),
             Now::Lost { .. } => Some(Woke::Lost),
             Now::Left { .. } => Some(Woke::Left),
@@ -416,6 +418,18 @@ impl Wait<'_> {
             (Woke::Left, Now::Left { why, .. }) => {
                 format!("never ran: {name} left the queue ({why})")
             }
+            (
+                Woke::Started,
+                Now::Ended {
+                    exit, t0, minutes, ..
+                },
+            ) => format!(
+                "started: {name}{}, and has ended since: took {}, exit {}",
+                t0.map(|t| format!(" at {}", self.clock.show(t, None)))
+                    .unwrap_or_default(),
+                minutes.map_or_else(|| "a time not known".into(), |m| duration(m, false)),
+                exit.map_or_else(|| "not known".into(), |e| e.to_string())
+            ),
             (Woke::Started, Now::Going { t0, .. }) => {
                 format!("started: {name} at {}", self.clock.show(*t0, None))
             }
