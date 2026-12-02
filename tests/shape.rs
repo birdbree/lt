@@ -363,13 +363,19 @@ const SAMPLES: &[Sample] = &[
         "[timer.log.redact]\nsecret = \"pw\"\n",
         "[timer.log.redact]\nsecret = \"(\"\n",
     ),
-    c("timer.log.keep_bytes", "[timer.log]\nkeep_bytes = \"lots\"\n"),
+    c(
+        "timer.log.keep_bytes",
+        "[timer.log]\nkeep_bytes = \"lots\"\n",
+    ),
     c("timer.model.share", "[timer.model]\nshare = \"everyone\"\n"),
     c(
         "timer.model.rebuild_budget_ms",
         "[timer.model]\nrebuild_budget_ms = -1\n",
     ),
-    c("timer.model.max_bytes", "[timer.model]\nmax_bytes = \"lots\"\n"),
+    c(
+        "timer.model.max_bytes",
+        "[timer.model]\nmax_bytes = \"lots\"\n",
+    ),
     cu(
         "issues.default",
         "[trackers.u]\nkind = \"github\"\nrepo = \"a/b\"\n[issues]\ndefault = \"u\"\n",
@@ -384,12 +390,18 @@ const SAMPLES: &[Sample] = &[
         "{requests}.at_once",
         "[trackers.t]\nkind = \"github\"\nrepo = \"a/b\"\n[trackers.t.requests]\nat_once = 0\n",
     ),
-    c("{requests}.retry.times", "[issues.requests]\nretry.times = -1\n"),
+    c(
+        "{requests}.retry.times",
+        "[issues.requests]\nretry.times = -1\n",
+    ),
     c(
         "{requests}.min_interval",
         "[issues.requests]\nmin_interval = \"often\"\n",
     ),
-    c("{requests}.retry.first", "[issues.requests]\nretry.first = \"soon\"\n"),
+    c(
+        "{requests}.retry.first",
+        "[issues.requests]\nretry.first = \"soon\"\n",
+    ),
     cu(
         "{requests}.retry.factor",
         U_TRACKER,
@@ -411,8 +423,15 @@ const SAMPLES: &[Sample] = &[
         "trackers.*.pages",
         "[trackers.t]\nkind = \"github\"\nrepo = \"a/b\"\npages = 5\n",
     ),
-    c("trackers.*.dir", "[trackers.t]\nkind = \"files\"\ndir = 5\n"),
-    cu("trackers.*.kind", U_TRACKER, "[trackers.t]\nkind = \"jira\"\n"),
+    c(
+        "trackers.*.dir",
+        "[trackers.t]\nkind = \"files\"\ndir = 5\n",
+    ),
+    cu(
+        "trackers.*.kind",
+        U_TRACKER,
+        "[trackers.t]\nkind = \"jira\"\n",
+    ),
     c(
         "trackers.*.read_only",
         "[trackers.t]\nkind = \"files\"\ndir = \"t\"\nread_only = \"no\"\n",
@@ -476,7 +495,10 @@ const SAMPLES: &[Sample] = &[
         "[queue.held]\nnotes = \"optional\"\n",
         "[queue.held]\nnotes = \"sometimes\"\n",
     ),
-    c("queue.held.notes_headings", "[queue.held]\nnotes_headings = [1]\n"),
+    c(
+        "queue.held.notes_headings",
+        "[queue.held]\nnotes_headings = [1]\n",
+    ),
     c(
         "queue.held.notes_template",
         "[queue.held]\nnotes_template = \"../t.md\"\n",
@@ -494,7 +516,10 @@ const SAMPLES: &[Sample] = &[
         "{queue}.classes.*.*",
         "[queue.classes.c]\nkinds = [\"x\"]\nbeside.nowhere = {}\n",
     ),
-    c("queue.groups.*.exempt", "[queue.groups.g]\nexempt = \"yes\"\n"),
+    c(
+        "queue.groups.*.exempt",
+        "[queue.groups.g]\nexempt = \"yes\"\n",
+    ),
     c(
         "queue.groups.*.uses_queue",
         "[queue.groups.g]\nuses_queue = \"nowhere\"\n",
@@ -504,9 +529,18 @@ const SAMPLES: &[Sample] = &[
         "queue.groups.*.tiers",
         "[[queue.groups.g.tiers]]\npriority = 1\nwhen.expected_under = \"soon\"\n",
     ),
-    c("queue.groups.*.exclusive", "[queue.groups.g]\nexclusive = \"no\"\n"),
-    c("queue.groups.*.max_wait", "[queue.groups.g]\nmax_wait = \"long\"\n"),
-    c("queue.groups.*.then", "[queue.groups.g]\nthen = \"maybe\"\n"),
+    c(
+        "queue.groups.*.exclusive",
+        "[queue.groups.g]\nexclusive = \"no\"\n",
+    ),
+    c(
+        "queue.groups.*.max_wait",
+        "[queue.groups.g]\nmax_wait = \"long\"\n",
+    ),
+    c(
+        "queue.groups.*.then",
+        "[queue.groups.g]\nthen = \"maybe\"\n",
+    ),
     s("shims.*.runs", "[shims.make]\nruns = [\"\"]\n"),
     s("shims.*.real", "[shims.make]\nreal = \"bin/make\"\n"),
     s("shims.*.stamp", "[shims.make]\nstamp = \"sometimes\"\n"),
@@ -559,7 +593,9 @@ fn no_file_lt_allow_accepts_is_refused_by_a_later_command() {
                     "{} ({:?}{}): allowed, then `lt {}` refused it: {}",
                     s.rule,
                     s.config,
-                    s.shims.map(|t| format!(", shims {t:?}")).unwrap_or_default(),
+                    s.shims
+                        .map(|t| format!(", shims {t:?}"))
+                        .unwrap_or_default(),
                     args.join(" "),
                     o.stderr.trim()
                 ));

@@ -338,12 +338,7 @@ fn window_of(name: &str, k: WindowKeys, at: &str) -> Result<crate::queue::window
     })
 }
 
-fn queue_of(
-    q: &QueueT,
-    at: &str,
-    root: &Path,
-    combined: bool,
-) -> Result<crate::queue::QueueConf> {
+fn queue_of(q: &QueueT, at: &str, root: &Path, combined: bool) -> Result<crate::queue::QueueConf> {
     use crate::queue::{QueueConf, Say, seconds};
     let secs = |v: &Option<String>, key: &str, default: f64| -> Result<f64> {
         match v {

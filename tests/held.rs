@@ -1031,7 +1031,10 @@ mod held {
         let out = p.fails(&["allow", "--yes"]);
         assert!(out.contains("notes_template"), "{out}");
         let out = p.fails(&["queue", "notes", "--template"]);
-        assert!(out.contains("a template is a file inside the project"), "{out}");
+        assert!(
+            out.contains("a template is a file inside the project"),
+            "{out}"
+        );
     }
 
     /// A template that is a link leading outside the project is refused, by `--template` and
