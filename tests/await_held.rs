@@ -222,3 +222,178 @@ fn a_window_to_its_opening_and_its_runs_end() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+// ------------------------------------------------------------------ what review found
+
+/// Past the night's `until`.
+const PAST_UNTIL: &str = "2031-03-05T09:00:00Z";
+
+fn events(p: &Project, n: u32) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(p.state_dir().join(format!("held/{n}/events.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !ready() {
+        assert!(t.elapsed() < Duration::from_secs(60), "never: {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// A held run's attempt is its own start line's, matched by its starter, never by time: a
+/// retry begun within the minute of a quick failure, its start line not yet kept, is going,
+/// not the first attempt ended.
+#[test]
+fn a_retry_begun_is_not_its_first_attempt_ended() {
+    let p = project("");
+    p.ok(&[
+        "queue", "hold", "--for", "a test", "ci", "--", "sh", "-c", "exit 3",
+    ]);
+    set_clock(&p, IN_NIGHT);
+    let _ = p.run(&["queue", "drain"], None);
+    p.ok(&["queue", "retry", "1"]);
+    // Its second attempt begun by a starter that has not yet kept its start line.
+    let path = p.state_dir().join("held/1/events.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "{}\n",
+        serde_json::json!({"event": "running", "t": 1_930_428_620.0, "by": "drain:night",
+            "pid": 999_999, "attempt": 2})
+    ));
+    std::fs::write(&path, text).unwrap();
+    let mut wrong = vec![];
+    let out = awaited(&p, &["--until", "ended", "--max", "2s", "#1"]);
+    if out.code != 124 {
+        wrong.push(format!("ended: {} {}", out.code, out.stdout));
+    }
+    let out = awaited(&p, &["--until", "started", "#1"]);
+    if out.code != 0 || !out.stdout.starts_with("started: #1") || out.stdout.contains("ended") {
+        wrong.push(format!("started: {} {}", out.code, out.stdout));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A held run being stopped (`cancel --running`) is going until its attempt is over: a wait
+/// to its end wakes only once its command's group has gone.
+#[test]
+fn a_run_being_stopped_is_going_until_its_attempt_is_over() {
+    let p = project("[timer]\nstop_grace = 6\n");
+    p.ok(&[
+        "queue",
+        "hold",
+        "--for",
+        "a test",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        "trap '' TERM; i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done",
+    ]);
+    set_clock(&p, IN_NIGHT);
+    let drain = p
+        .command(&["queue", "drain"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("its group", || {
+        events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    let g = events(&p, 1)
+        .iter()
+        .find(|e| e["event"] == "group")
+        .and_then(|e| Some((e["pgid"].as_i64()?, e["pgid_start"].as_u64())))
+        .unwrap();
+    let cancel = p
+        .command(&["queue", "cancel", "1", "--running"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("its stop", || {
+        events(&p, 1).iter().any(|e| e["event"] == "stopped")
+    });
+    let out = awaited(&p, &["--until", "ended", "#1"]);
+    let lives = linear_time::fsutil::group_lives(g.0, g.1);
+    let _ = finish(cancel);
+    let _ = finish(drain);
+    assert!(!lives, "woke with its group alive: {}", out.stdout);
+    assert!(out.stdout.starts_with("stopped: #1"), "{}", out.stdout);
+}
+
+/// `lt await` keeps no estimate model: a held run's plan, read from a record with sizes,
+/// leaves none in the cache.
+#[test]
+fn awaiting_a_held_run_keeps_no_model() {
+    let p = project("");
+    for _ in 0..3 {
+        p.made_up(MadeUp {
+            units: Some(4.0),
+            ..MadeUp::kind("ci", 2.0)
+        });
+    }
+    p.ok(&[
+        "queue", "hold", "--for", "a test", "--units", "4", "ci", "--", "true",
+    ]);
+    let model = p
+        .path()
+        .join(".user-cache/linear-time/projects")
+        .join(p.state_dir().file_name().unwrap())
+        .join("model.json");
+    let _ = std::fs::remove_file(&model);
+    let _ = awaited(&p, &["--max", "1s", "#1"]);
+    assert!(!model.exists(), "lt await kept a model");
+}
+
+/// A window that can never open (held runs turned off) is refused at once; an opening that
+/// closed with its runs still held, none run, wakes a wait to its end with 77, saying how many
+/// stay held.
+#[test]
+fn a_window_never_opening_or_closed_unrun() {
+    let off = project("[queue.held]\nenabled = false\n");
+    let t = Instant::now();
+    let out = awaited(&off, &["--window", "night"]);
+    let mut wrong = vec![];
+    if out.code != 2 || t.elapsed() > Duration::from_secs(10) {
+        wrong.push(format!("off: {} {}{}", out.code, out.stdout, out.stderr));
+    }
+    let p = project("");
+    hold(&p);
+    set_clock(&p, IN_NIGHT);
+    let waiting = awaiting(&p, &["--window", "night", "--until", "ended"]);
+    std::thread::sleep(Duration::from_secs(2));
+    set_clock(&p, PAST_UNTIL);
+    let out = finish(waiting);
+    if out.code != 77 || !out.stdout.contains("1 still held") {
+        wrong.push(format!("closed: {} {}{}", out.code, out.stdout, out.stderr));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A deferred run's own id follows its held run in every state: once drained, `lt await ID`
+/// says how it ended, naming both.
+#[test]
+fn a_deferred_runs_id_follows_its_held_run() {
+    let p = project(DEFER);
+    assert_eq!(p.run(&["run", "ci", "--", "true"], None).code, 77);
+    let run: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap(),
+    )
+    .unwrap();
+    let id = run["deferred"]["run"].as_str().unwrap().to_string();
+    set_clock(&p, IN_NIGHT);
+    let _ = p.run(&["queue", "drain"], None);
+    let out = awaited(&p, &[&id]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.starts_with("ended: #1 ci") && out.stdout.contains(&id),
+        "{}",
+        out.stdout
+    );
+}
