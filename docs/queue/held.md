@@ -371,7 +371,7 @@ In your own state for the checkout, never in the project ([what lt keeps](../kep
 `held/N/run.json`, what the run is, written once; `held/N/events.jsonl`, one line each time
 its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, the claims of
 starts that did not reach the command; `held/N/log`, its output as a drain kept it;
-`held/N/report.md` and `held/N/marks.jsonl`, its report and its marks; and
+its report and its marks, `report.md` and `marks.jsonl` in its directory; and
 `held/config.json`, the configuration they were held under. A held run of
 another checkout, or of another clone of the same repository, is never seen.
 

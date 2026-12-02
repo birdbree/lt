@@ -428,19 +428,7 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     if let Some(g) = &r.group {
         println!("  group: {g}");
     }
-    // By name, never by value: the values are the user's, on disk only.
-    let kept: Vec<String> = std::iter::once(if r.path.is_some() {
-        "PATH (as held, the shims first)".to_string()
-    } else {
-        "PATH (unset when held: the shims alone)".to_string()
-    })
-    .chain(r.config.as_ref().map(|_| "LINEAR_TIME_CONFIG".to_string()))
-    .chain(r.env.iter().map(|(k, v)| match v {
-        Some(_) => k.clone(),
-        None => format!("{k} (unset)"),
-    }))
-    .collect();
-    println!("  environment kept: {}", kept.join(", "));
+    println!("  environment kept: {}", kept_names(r));
     if let Some(sha) = &r.notes_sha {
         match super::notes::kept(&c.state_dir, r.id)? {
             Some(n) => println!(
@@ -511,6 +499,23 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
         println!("  {} {}{by}{more}", clock.show(ev.t, None), ev.event);
     }
     Ok(())
+}
+
+/// What a held run keeps of the environment, by name, never by value: the values are the
+/// user's, on disk only.
+fn kept_names(r: &Held) -> String {
+    std::iter::once(if r.path.is_some() {
+        "PATH (as held, the shims first)".to_string()
+    } else {
+        "PATH (unset when held: the shims alone)".to_string()
+    })
+    .chain(r.config.as_ref().map(|_| "LINEAR_TIME_CONFIG".to_string()))
+    .chain(r.env.iter().map(|(k, v)| match v {
+        Some(_) => k.clone(),
+        None => format!("{k} (unset)"),
+    }))
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// A command's words as a shell would read them back.

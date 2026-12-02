@@ -4,7 +4,7 @@
 //!
 //! **Marks, not events.** A report and an acknowledgement are kept beside the run, never in its
 //! history: `held/N/marks.jsonl` (one line a mark, appended as the history is: `mark`, `t`,
-//! `by`, `attempt`, and a report's `sha`) and `held/N/report.md` (the latest report, whole, the
+//! `by`, `attempt`, and a report's `sha`) and `report.md` beside it (the latest report, whole, the
 //! user's alone, replaced by rename). The run's state is read from its events alone, so an lt
 //! that does not know a mark reads the run as it is; a mark this lt does not know, or a line it
 //! cannot read, is passed over.
@@ -250,7 +250,8 @@ struct Attempt {
     minutes: Option<f64>,
     exit: Option<Value>,
     lost: bool,
-    stopped_by: Option<Option<String>>,
+    stopped: bool,
+    stopped_by: Option<String>,
     left: Option<String>,
 }
 
@@ -269,7 +270,10 @@ fn attempt_of(events: &[super::Event], k: Option<u64>) -> Attempt {
                 a.exit = ev.more.get("exit").cloned();
                 a.lost = ev.more.get("lost") == Some(&Value::Bool(true));
             }
-            "stopped" => a.stopped_by = Some(ev.by.clone()),
+            "stopped" => {
+                a.stopped = true;
+                a.stopped_by.clone_from(&ev.by);
+            }
             "left" => {
                 a.left = ev.more.get("why").and_then(Value::as_str).map(String::from);
             }
@@ -352,42 +356,47 @@ pub fn cmd_mine(c: &Config, asker: Option<&str>, unseen: bool, json: bool) -> Re
 }
 
 /// A report's first lines as `mine` shows them, redacted, and how many it has.
-fn shown_lines(c: &Config, r: &Report) -> (Vec<String>, usize) {
+fn shown_lines(c: &Config, report: &Report) -> (Vec<String>, usize) {
     (
-        r.text.lines().take(SHOWN).map(|l| words(c, l)).collect(),
-        r.text.lines().count(),
+        report
+            .text
+            .lines()
+            .take(SHOWN)
+            .map(|line| words(c, line))
+            .collect(),
+        report.text.lines().count(),
     )
 }
 
-fn mine_json(c: &Config, r: &Mine) -> Value {
-    let e = &r.entry;
-    let a = &r.lines;
+fn mine_json(c: &Config, row: &Mine) -> Value {
+    let entry = &row.entry;
+    let lines = &row.lines;
     json!({
-        "id": e.run.id,
-        "kind": e.run.kind,
-        "for": words(c, &e.run.for_),
-        "window": e.run.window,
-        "state": e.state,
-        "attempt": r.attempt,
-        "started": a.started,
-        "ended": a.ended,
-        "minutes": a.minutes,
-        "estimated": a.estimated,
-        "exit": a.exit,
-        "lost": a.lost,
-        "by": by_of(e, a).map(|b| words(c, &b)),
-        "why": a.left.clone().or_else(|| left_why(e)),
-        "unseen": r.unseen,
-        "acknowledged": r.acked.as_ref().map(|m| json!({
-            "by": m.by.as_deref().map(|b| words(c, b)), "t": m.t,
+        "id": entry.run.id,
+        "kind": entry.run.kind,
+        "for": words(c, &entry.run.for_),
+        "window": entry.run.window,
+        "state": entry.state,
+        "attempt": row.attempt,
+        "started": lines.started,
+        "ended": lines.ended,
+        "minutes": lines.minutes,
+        "estimated": lines.estimated,
+        "exit": lines.exit,
+        "lost": lines.lost,
+        "by": by_of(entry, lines).map(|who| words(c, &who)),
+        "why": lines.left.clone().or_else(|| left_why(entry)),
+        "unseen": row.unseen,
+        "acknowledged": row.acked.as_ref().map(|mark| json!({
+            "by": mark.by.as_deref().map(|who| words(c, who)), "t": mark.t,
         })),
-        "report": r.report.as_ref().map(|rep| {
+        "report": row.report.as_ref().map(|rep| {
             let (lines, length) = shown_lines(c, rep);
-            let m = rep.mark.as_ref().or(rep.latest.as_ref());
+            let latest = rep.mark.as_ref().or(rep.latest.as_ref());
             json!({
-                "by": m.and_then(|m| m.by.as_deref()).map(|b| words(c, b)),
-                "t": m.map(|m| m.t),
-                "attempt": m.and_then(|m| m.attempt),
+                "by": latest.and_then(|m| m.by.as_deref()).map(|who| words(c, who)),
+                "t": latest.map(|m| m.t),
+                "attempt": latest.and_then(|m| m.attempt),
                 "lines": lines,
                 "length": length,
                 "changed": rep.mark.is_none(),
@@ -399,7 +408,7 @@ fn mine_json(c: &Config, r: &Mine) -> Value {
 /// Who stopped or cancelled it, where someone did.
 fn by_of(e: &Entry, a: &Attempt) -> Option<String> {
     match e.state {
-        State::Stopped => a.stopped_by.clone().flatten(),
+        State::Stopped => a.stopped_by.clone(),
         State::Cancelled => e
             .events
             .iter()
@@ -419,35 +428,35 @@ fn left_why(e: &Entry) -> Option<String> {
 }
 
 /// How a run stands, in words, for `mine`.
-fn standing(c: &Config, clock: &Clock, r: &Mine) -> String {
-    let (e, a) = (&r.entry, &r.lines);
+fn standing(c: &Config, clock: &Clock, row: &Mine) -> String {
+    let (entry, lines) = (&row.entry, &row.lines);
     let by = || {
-        by_of(e, a)
-            .map(|b| format!(" by {}", words(c, &b)))
+        by_of(entry, lines)
+            .map(|who| format!(" by {}", words(c, &who)))
             .unwrap_or_default()
     };
-    match &e.state {
-        State::Held => format!("held for the window {}", e.run.window),
-        State::Running => a.started.map_or_else(
+    match &entry.state {
+        State::Held => format!("held for the window {}", entry.run.window),
+        State::Running => lines.started.map_or_else(
             || "running".to_string(),
             |t| format!("running since {}", clock.show(t, None)),
         ),
-        State::Ended if a.lost => "ended as lost (its starter was gone)".to_string(),
+        State::Ended if lines.lost => "ended as lost (its starter was gone)".to_string(),
         State::Ended => {
-            let mut out = vec![match &a.exit {
+            let mut out = vec![match &lines.exit {
                 Some(Value::Null) | None => "ended, no exit".to_string(),
                 Some(x) => format!("ended, exit {x}"),
             }];
-            out.extend(took(a));
-            out.extend(a.ended.map(|t| clock.show(t, None)));
+            out.extend(took(lines));
+            out.extend(lines.ended.map(|t| clock.show(t, None)));
             out.join(", ")
         }
         State::Stopped => {
             let mut out = vec![format!("stopped{}", by())];
-            out.extend(took(a));
+            out.extend(took(lines));
             out.join(", ")
         }
-        State::Left => format!("left ({})", left_why(e).unwrap_or_default()),
+        State::Left => format!("left ({})", left_why(entry).unwrap_or_default()),
         State::Cancelled => format!("cancelled{}", by()),
         State::SetAside => "set aside".to_string(),
         alone => alone.alone_words(),
@@ -508,116 +517,158 @@ fn opening_on(
     None
 }
 
-/// `lt queue summary`: one opening's account.
-pub fn cmd_summary(c: &Config, window: Option<&str>, on: Option<&str>, json: bool) -> Result<()> {
-    let w = super::commands::window_named(c, window)?;
-    let clock = c.clock()?;
+/// The opening a summary is of: the one that opens on `--on`'s date, else the latest whose
+/// `until` has passed.
+fn opening_asked(
+    w: &crate::queue::window::Window,
+    clock: &Clock,
+    on: Option<&str>,
+) -> Result<crate::queue::window::Opening> {
     let now = clock.epoch();
-    let o = match on {
-        Some(d) => {
-            let date: jiff::civil::Date = d.trim().parse().map_err(|_| {
-                Error(format!("--on {d:?}: a date is YYYY-MM-DD, in the project's zone"))
-            })?;
-            let Some(o) = opening_on(w, &clock, date) else {
-                bail!("the window {} has no opening on {date}", w.name);
-            };
-            if o.open > now {
-                bail!("the window {}'s opening of {date} has not opened yet", w.name);
-            }
-            o
-        }
-        None => super::drain::passed(w, &clock, now).ok_or_else(|| {
+    let Some(day) = on else {
+        return super::drain::passed(w, clock, now).ok_or_else(|| {
             Error(format!(
                 "the window {} has had no opening in the last week whose until has passed: name one with --on DATE",
                 w.name
             ))
-        })?,
+        });
     };
+    let date: jiff::civil::Date = day.trim().parse().map_err(|_| {
+        Error(format!(
+            "--on {day:?}: a date is YYYY-MM-DD, in the project's zone"
+        ))
+    })?;
+    let Some(opening) = opening_on(w, clock, date) else {
+        bail!("the window {} has no opening on {date}", w.name);
+    };
+    if opening.open > now {
+        bail!(
+            "the window {}'s opening of {date} has not opened yet",
+            w.name
+        );
+    }
+    Ok(opening)
+}
+
+/// What every row of a summary says of its run: its number, kind, what for and who asked.
+fn about(c: &Config, e: &Entry) -> serde_json::Map<String, Value> {
+    let mut row = serde_json::Map::new();
+    row.insert("id".into(), json!(e.run.id));
+    row.insert("kind".into(), json!(e.run.kind));
+    row.insert("for".into(), json!(words(c, &e.run.for_)));
+    row.insert(
+        "asker".into(),
+        json!(e.run.asker.as_deref().map(|x| words(c, x))),
+    );
+    row
+}
+
+/// Each attempt of `e` started inside the opening, as a summary's row, with when it started.
+fn started_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) -> Vec<(f64, Value)> {
+    let marks = read(&c.state_dir, e.run.id);
+    let inside = |t: f64| opening.open <= t && t <= opening.until;
+    let mut out = vec![];
+    for ev in e
+        .events
+        .iter()
+        .filter(|ev| ev.event == "running" && inside(ev.t))
+    {
+        let k = super::attempt_of(ev);
+        let lines = attempt_of(&e.events, k);
+        let state = if lines.stopped {
+            "stopped"
+        } else if lines.ended.is_some() {
+            if lines.lost { "lost" } else { "ended" }
+        } else if lines.left.is_some() {
+            "left"
+        } else {
+            "going"
+        };
+        let mut row = about(c, e);
+        for (key, value) in [
+            ("attempt", json!(k)),
+            ("started", json!(ev.t)),
+            ("ended", json!(lines.ended)),
+            ("minutes", json!(lines.minutes)),
+            ("estimated", json!(lines.estimated)),
+            ("exit", json!(lines.exit)),
+            ("state", json!(state)),
+            (
+                "by",
+                json!(lines.stopped_by.as_deref().map(|b| words(c, b))),
+            ),
+            (
+                "reported",
+                json!(marks.iter().any(|m| m.mark == REPORTED && m.attempt == k)),
+            ),
+        ] {
+            row.insert(key.into(), value);
+        }
+        out.push((ev.t, Value::Object(row)));
+    }
+    out
+}
+
+/// Each `left` of `e` written for the opening (its `opening`, or inside it where it names none),
+/// as a summary's row.
+fn left_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) -> Vec<Value> {
+    let open = json!(opening.open);
+    e.events
+        .iter()
+        .filter(|ev| {
+            ev.event == "left"
+                && match ev.more.get("opening") {
+                    Some(at) => *at == open,
+                    None => opening.open <= ev.t && ev.t <= opening.until,
+                }
+        })
+        .map(|ev| {
+            let mut row = about(c, e);
+            row.insert("why".into(), json!(ev.more.get("why")));
+            row.insert("t".into(), json!(ev.t));
+            Value::Object(row)
+        })
+        .collect()
+}
+
+/// `lt queue summary`: one opening's account.
+pub fn cmd_summary(c: &Config, window: Option<&str>, on: Option<&str>, json: bool) -> Result<()> {
+    let w = super::commands::window_named(c, window)?;
+    let clock = c.clock()?;
+    let opening = opening_asked(w, &clock, on)?;
     let all: Vec<Entry> = super::list(&c.state_dir)?
         .into_iter()
         .filter(|e| e.run.window == w.name)
         .collect();
-    let inside = |t: f64| o.open <= t && t <= o.until;
-    let mut runs: Vec<(f64, u64, Value)> = vec![];
-    let mut left: Vec<Value> = vec![];
-    for e in &all {
-        let marks = read(&c.state_dir, e.run.id);
-        for ev in e
-            .events
-            .iter()
-            .filter(|ev| ev.event == "running" && inside(ev.t))
-        {
-            let k = super::attempt_of(ev);
-            let a = attempt_of(&e.events, k);
-            let (state, by) = match (&a.stopped_by, a.ended, a.lost, &a.left) {
-                (Some(b), _, _, _) => ("stopped", b.clone()),
-                (None, Some(_), true, _) => ("lost", None),
-                (None, Some(_), false, _) => ("ended", None),
-                (None, None, _, Some(_)) => ("left", None),
-                _ => ("going", None),
-            };
-            runs.push((
-                ev.t,
-                e.run.id,
-                json!({
-                    "id": e.run.id,
-                    "attempt": k,
-                    "kind": e.run.kind,
-                    "for": words(c, &e.run.for_),
-                    "asker": e.run.asker.as_deref().map(|x| words(c, x)),
-                    "started": ev.t,
-                    "ended": a.ended,
-                    "minutes": a.minutes,
-                    "estimated": a.estimated,
-                    "exit": a.exit,
-                    "state": state,
-                    "by": by.as_deref().map(|b| words(c, b)),
-                    "reported": marks.iter().any(|m| m.mark == REPORTED && m.attempt == k),
-                }),
-            ));
-        }
-        let opening = json!(o.open);
-        for ev in e.events.iter().filter(|ev| {
-            ev.event == "left"
-                && match ev.more.get("opening") {
-                    Some(at) => *at == opening,
-                    None => inside(ev.t),
-                }
-        }) {
-            left.push(json!({
-                "id": e.run.id,
-                "kind": e.run.kind,
-                "for": words(c, &e.run.for_),
-                "asker": e.run.asker.as_deref().map(|x| words(c, x)),
-                "why": ev.more.get("why"),
-                "t": ev.t,
-            }));
-        }
-    }
-    runs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    // In the order they started (two started at one moment, by number).
+    let mut started: Vec<(f64, Value)> = all
+        .iter()
+        .flat_map(|e| started_in(c, e, &opening))
+        .collect();
+    started.sort_by(|x, y| {
+        x.0.total_cmp(&y.0)
+            .then(x.1["id"].as_u64().cmp(&y.1["id"].as_u64()))
+    });
+    let runs: Vec<Value> = started.into_iter().map(|(_, row)| row).collect();
+    let left: Vec<Value> = all.iter().flat_map(|e| left_in(c, e, &opening)).collect();
     let held: Vec<Value> = all
         .iter()
         .filter(|e| e.state == State::Held)
         .map(|e| {
-            json!({
-                "id": e.run.id,
-                "kind": e.run.kind,
-                "for": words(c, &e.run.for_),
-                "asker": e.run.asker.as_deref().map(|x| words(c, x)),
-                "since": e.held_since(),
-            })
+            let mut row = about(c, e);
+            row.insert("since".into(), json!(e.held_since()));
+            Value::Object(row)
         })
         .collect();
-    let runs: Vec<Value> = runs.into_iter().map(|r| r.2).collect();
     if json {
         println!(
             "{}",
-            json!({"window": w.name, "open": o.open, "until": o.until, "end_by": o.end_by,
-                   "runs": runs, "left": left, "held": held})
+            json!({"window": w.name, "open": opening.open, "until": opening.until,
+                   "end_by": opening.end_by, "runs": runs, "left": left, "held": held})
         );
         return Ok(());
     }
-    summary_lines(&clock, &w.name, o, &runs, &left, &held);
+    summary_lines(&clock, &w.name, opening, &runs, &left, &held);
     Ok(())
 }
 
