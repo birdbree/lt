@@ -1089,7 +1089,7 @@ const STARTED_BARE: &[(&str, &str, usize, &str)] = &[
         "await.rs",
         "\"kill\"",
         1,
-        "ends a run's lt or its group outright, to make it lost: reads nothing",
+        "ends a run's command's group outright: reads nothing",
     ),
     (
         "await.rs",

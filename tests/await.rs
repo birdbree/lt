@@ -57,7 +57,6 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 struct Going {
     child: Child,
     id: String,
-    pid: i64,
 }
 
 impl Going {
@@ -76,14 +75,11 @@ impl Drop for Going {
     }
 }
 
-/// Kills a process group.
+/// Kills a process group outright.
 fn kill_group(g: i64) {
-    kill(&format!("-{g}"));
-}
-
-/// Kills a process (`-N`: a group) outright.
-fn kill(target: &str) {
-    let _ = Command::new("kill").args(["-KILL", "--", target]).status();
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{g}")])
+        .status();
 }
 
 /// `lt ARGS` started in `p`, and the run it begins once its start line is kept: the latest start
@@ -107,7 +103,6 @@ fn start_in(p: &Project, state: &Path, kind: &str, args: &[&str]) -> Going {
     Going {
         child,
         id: s["id"].as_str().unwrap().to_string(),
-        pid: s["pid"].as_i64().unwrap(),
     }
 }
 
@@ -417,10 +412,13 @@ fn several_runs_any_and_all() {
 #[test]
 fn a_lost_run_is_said_lost() {
     let p = project("");
-    let r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
+    let mut r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
     until("its group", || r.group(&p).is_some());
+    // Its lt first (killed outright and reaped), so it cannot keep the end of its command;
+    // then what the command left.
+    let _ = r.child.kill();
+    let _ = r.child.wait();
     kill_group(r.group(&p).unwrap());
-    kill(&r.pid.to_string());
     let (out, _) = awaited(&p, &["--until", "ended", "--max", "20s", &r.id]);
     assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
     assert!(
@@ -436,10 +434,12 @@ fn a_lost_run_is_said_lost() {
 #[test]
 fn a_run_whose_command_outlives_its_lt_is_still_going() {
     let p = project("");
-    let r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
+    let mut r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
     until("its group", || r.group(&p).is_some());
     let g = r.group(&p).unwrap();
-    kill(&r.pid.to_string());
+    // Its lt killed outright and reaped (a process not yet reaped still answers to its pid).
+    let _ = r.child.kill();
+    let _ = r.child.wait();
     let (out, _) = awaited(&p, &["--until", "ended", "--max", "2s", &r.id]);
     kill_group(g);
     assert_eq!(out.code, 124, "{}{}", out.stdout, out.stderr);
