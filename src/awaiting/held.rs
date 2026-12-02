@@ -33,7 +33,12 @@ pub(super) fn add(c: &Config, clock: &Clock, runs: &mut BTreeMap<String, Known>)
         k.id = format!("#{n}");
         k.kind.clone_from(&kind);
         k.here = false;
-        k.running = running.map(|r| (r.t, r.more.get("estimated").and_then(|v| v.as_f64())));
+        k.running = running.map(|r| {
+            (
+                r.t,
+                r.more.get("estimated").and_then(serde_json::Value::as_f64),
+            )
+        });
         k.held = Some(now);
         runs.insert(k.id.clone(), k);
         // A deferred run, by its own id: it will not run now, and says where it went.
@@ -80,7 +85,11 @@ fn held_now(
         State::Running => HeldNow::Running,
         State::Ended => {
             let ended = last("ended");
-            let num = |k: &str| ended.and_then(|v| v.more.get(k)).and_then(|x| x.as_f64());
+            let num = |k: &str| {
+                ended
+                    .and_then(|v| v.more.get(k))
+                    .and_then(serde_json::Value::as_f64)
+            };
             HeldNow::Ended {
                 exit: ended
                     .and_then(|v| v.more.get("exit"))
@@ -208,74 +217,18 @@ pub(super) fn wait_window(c: &Config, clock: &Clock, ask: &WindowAsk) -> i32 {
         let going = mine.clone().filter(|e| e.state == State::Running).count();
         let held = mine.clone().filter(|e| e.state == State::Held).count();
         let ended = mine.filter(|e| e.state == State::Ended).count();
-        let at = |t: f64| clock.show(t, None);
-        let said = if ask.until == AwaitUntil::Started && (open || going > 0) {
-            Some((
-                "opened",
-                0,
-                format!(
-                    "opened: the window {} at {} (open until {})",
-                    ask.name,
-                    at(opening.map_or(now, |o| o.open)),
-                    at(opening.map_or(now, |o| o.until))
-                ),
-            ))
-        } else if ask.until != AwaitUntil::Started && going == 0 && held == 0 {
-            Some((
-                "over",
-                0,
-                format!(
-                    "over: the window {}: nothing of it is held or going ({ended} ended)",
-                    ask.name
-                ),
-            ))
-        } else if ask.until != AwaitUntil::Started
-            && going == 0
-            && let Some(u) = open_until.filter(|u| now >= *u)
-        {
-            Some((
-                "closed",
-                0,
-                format!(
-                    "closed: the window {} closed at {}; {held} still held for its next opening",
-                    ask.name,
-                    at(u)
-                ),
-            ))
-        } else if begun.elapsed() >= ask.max {
-            let state = if open || going > 0 {
-                format!("open, {going} going and {held} held")
-            } else {
-                format!(
-                    "{held} held, opening {}",
-                    opening.map_or_else(|| "on no day".into(), |o| at(o.open))
-                )
-            };
-            Some((
-                "max",
-                MAX_PASSED,
-                format!("the wait's maximum passed: the window {} {state}", ask.name),
-            ))
-        } else if ask.until == AwaitUntil::Estimate
-            && let Some(e) = end
-            && now
-                >= e + ask.past.map_or(0.0, |p| {
-                    // A share is of the plan's length, from the opening to its end.
-                    p.seconds(opening.map_or(0.0, |o| ((e - o.open) / 60.0).max(0.0)))
-                })
-        {
-            Some((
-                "still going",
-                STILL_GOING,
-                format!(
-                    "still going: the window {}, past its plan's end ({}): {going} going, {held} held",
-                    ask.name,
-                    at(e)
-                ),
-            ))
-        } else {
-            None
+        let seen = Seen {
+            now,
+            opening,
+            open,
+            going,
+            held,
+            ended,
+            open_until,
+            end,
+            max_passed: begun.elapsed() >= ask.max,
         };
+        let said = decide(ask, clock, &seen);
         if let Some((why, code, line)) = said {
             if ask.json {
                 println!(
@@ -297,5 +250,96 @@ pub(super) fn wait_window(c: &Config, clock: &Clock, ask: &WindowAsk) -> i32 {
             end = window_end(c, clock, ask.name, &entries);
             read_at = Instant::now();
         }
+    }
+}
+
+/// What a wait on a window has seen at one look.
+struct Seen {
+    now: f64,
+    opening: Option<crate::queue::window::Opening>,
+    open: bool,
+    going: usize,
+    held: usize,
+    ended: usize,
+    /// The `until` of an opening seen open during the wait.
+    open_until: Option<f64>,
+    /// The window's plan's end, where every run held for it has an estimate.
+    end: Option<f64>,
+    max_passed: bool,
+}
+
+/// Whether the wait on a window is over, and if so why, its exit and its line.
+fn decide(ask: &WindowAsk, clock: &Clock, s: &Seen) -> Option<(&'static str, i32, String)> {
+    let at = |t: f64| clock.show(t, None);
+    if ask.until == AwaitUntil::Started && (s.open || s.going > 0) {
+        Some((
+            "opened",
+            0,
+            format!(
+                "opened: the window {} at {} (open until {})",
+                ask.name,
+                at(s.opening.map_or(s.now, |o| o.open)),
+                at(s.opening.map_or(s.now, |o| o.until))
+            ),
+        ))
+    } else if ask.until != AwaitUntil::Started && s.going == 0 && s.held == 0 {
+        Some((
+            "over",
+            0,
+            format!(
+                "over: the window {}: nothing of it is held or going ({} ended)",
+                ask.name, s.ended
+            ),
+        ))
+    } else if ask.until != AwaitUntil::Started
+        && s.going == 0
+        && let Some(u) = s.open_until.filter(|u| s.now >= *u)
+    {
+        Some((
+            "closed",
+            0,
+            format!(
+                "closed: the window {} closed at {}; {} still held for its next opening",
+                ask.name,
+                at(u),
+                s.held
+            ),
+        ))
+    } else if s.max_passed {
+        let state = if s.open || s.going > 0 {
+            format!("open, {} going and {} held", s.going, s.held)
+        } else {
+            format!(
+                "{} held, opening {}",
+                s.held,
+                s.opening.map_or_else(|| "on no day".into(), |o| at(o.open))
+            )
+        };
+        Some((
+            "max",
+            MAX_PASSED,
+            format!("the wait's maximum passed: the window {} {state}", ask.name),
+        ))
+    } else if ask.until == AwaitUntil::Estimate
+        && let Some(e) = s.end
+        && s.now
+            >= e + ask.past.map_or(0.0, |p| {
+                // A share is of the plan's length, from the opening to its end.
+                p.seconds(s.opening.map_or(0.0, |o| ((e - o.open) / 60.0).max(0.0)))
+            })
+    {
+        Some((
+            "still going",
+            STILL_GOING,
+            format!(
+                "still going: the window {}, past its plan's end ({}): {} going, {} held",
+                ask.name,
+                at(e),
+                s.going,
+                s.held
+            ),
+        ))
+    } else {
+        None
     }
 }
