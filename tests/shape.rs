@@ -7,14 +7,6 @@ mod common;
 
 use common::Project;
 
-/// What every later command is asked to read, once a file is allowed: the configuration, the
-/// shims, and a call's plan (which reads a shim's queue keys).
-const LATER: &[&[&str]] = &[
-    &["config"],
-    &["shims", "list"],
-    &["config", "--for", "--", "make", "all"],
-];
-
 /// A project whose file is not allowed, with a user's level and a shims file where given.
 fn project(user: Option<&str>, config: &str, shims: Option<&str>) -> Project {
     let p = Project::new(Some(config));
@@ -243,14 +235,14 @@ fn a_shims_file_malformed_is_said_where_it_is_read_and_never_allowed() {
     let mut wrong = said_at_read(
         None,
         "",
-        Some("[shims.make]\nmax_wait = \"soon\"\n"),
+        Some("[shims.true]\nmax_wait = \"soon\"\n"),
         &["shims", "list"],
         "max_wait",
     );
     wrong.extend(said_at_read(
         None,
         "",
-        Some("[shims.make]\nreal = \"bin/make\"\n"),
+        Some("[shims.true]\nreal = \"bin/make\"\n"),
         &["shims", "list"],
         "real",
     ));
@@ -447,11 +439,11 @@ const SAMPLES: &[Sample] = &[
         U_TRACKER,
         "[trackers.t.refuse]\na = \"(\"\n",
     ),
-    c("{queue}.enabled", "[queue]\nenabled = \"yes\"\n"),
-    c("{queue}.dir", "[queue]\ndir = 5\n"),
-    c("{queue}.max_wait", "[queue]\nmax_wait = \"long\"\n"),
-    c("{queue}.then", "[queue]\nthen = \"maybe\"\n"),
-    c("{queue}.age_step", "[queue]\nage_step = \"often\"\n"),
+    c("queue.enabled", "[queue]\nenabled = \"yes\"\n"),
+    c("queue.dir", "[queue]\ndir = 5\n"),
+    c("queue.max_wait", "[queue]\nmax_wait = \"long\"\n"),
+    c("queue.then", "[queue]\nthen = \"maybe\"\n"),
+    c("queue.age_step", "[queue]\nage_step = \"often\"\n"),
     cu(
         "queue.windows.*.from",
         U_WINDOW,
@@ -505,16 +497,62 @@ const SAMPLES: &[Sample] = &[
     ),
     cu("queue.group", U_GROUP, "[queue]\ngroup = 5\n"),
     c(
-        "{queue}.classes.*.*",
-        "[queue.classes.c]\nkinds = [\"x\"]\nat_once = \"two\"\n",
+        "queue.classes.*.at_once",
+        "[queue.classes.c]\nat_once = \"two\"\n",
     ),
     c(
-        "{queue}.classes.*.*",
-        "[queue.classes.c]\nkinds = [\"x\"]\ndefer = \"nowhere\"\n",
+        "queue.classes.*.defer",
+        "[queue.classes.c]\ndefer = \"nowhere\"\n",
     ),
     c(
-        "{queue}.classes.*.*",
-        "[queue.classes.c]\nkinds = [\"x\"]\nbeside.nowhere = {}\n",
+        "queue.classes.*.beside",
+        "[queue.classes.c]\nbeside.nowhere = {}\n",
+    ),
+    c(
+        "queue.classes.*.beside.*.env",
+        "[queue.classes.c]\nbeside.c.env = 5\n",
+    ),
+    c("queue.classes.*.kinds", "[queue.classes.c]\nkinds = 5\n"),
+    c("queue.classes.*.calls", "[queue.classes.c]\ncalls = 5\n"),
+    c(
+        "queue.classes.*.when.expected_over",
+        "[queue.classes.c]\nwhen.expected_over = \"soon\"\n",
+    ),
+    c(
+        "queue.classes.*.when.expected_under",
+        "[queue.classes.c]\nwhen.expected_under = \"soon\"\n",
+    ),
+    c(
+        "queue.classes.*.load_under",
+        "[queue.classes.c]\nload_under = \"low\"\n",
+    ),
+    c(
+        "queue.classes.*.free_disk.path",
+        "[queue.classes.c]\nfree_disk = { path = 5, at_least = \"1 GB\" }\n",
+    ),
+    c(
+        "queue.classes.*.free_disk.at_least",
+        "[queue.classes.c]\nfree_disk = { path = \".\", at_least = \"lots\" }\n",
+    ),
+    c(
+        "queue.classes.*.max_wait",
+        "[queue.classes.c]\nmax_wait = \"long\"\n",
+    ),
+    c(
+        "queue.classes.*.then",
+        "[queue.classes.c]\nthen = \"maybe\"\n",
+    ),
+    c(
+        "queue.classes.*.policy",
+        "[queue.classes.c]\npolicy = \"greedy\"\n",
+    ),
+    c(
+        "queue.classes.*.max_slowdown",
+        "[queue.classes.c]\nmax_slowdown = -1.0\n",
+    ),
+    c(
+        "queue.classes.*.background",
+        "[queue.classes.c]\nbackground = \"no\"\n",
     ),
     c(
         "queue.groups.*.exempt",
@@ -541,67 +579,198 @@ const SAMPLES: &[Sample] = &[
         "queue.groups.*.then",
         "[queue.groups.g]\nthen = \"maybe\"\n",
     ),
-    s("shims.*.runs", "[shims.make]\nruns = [\"\"]\n"),
-    s("shims.*.real", "[shims.make]\nreal = \"bin/make\"\n"),
-    s("shims.*.stamp", "[shims.make]\nstamp = \"sometimes\"\n"),
-    s("shims.*.queue", "[shims.make]\nqueue = 5\n"),
-    s("shims.*.exclusive", "[shims.make]\nexclusive = \"no\"\n"),
-    s("shims.*.priority", "[shims.make]\npriority = \"high\"\n"),
-    s("shims.*.max_wait", "[shims.make]\nmax_wait = \"soon\"\n"),
-    s("shims.*.then", "[shims.make]\nthen = \"maybe\"\n"),
-    s("shims.*.enabled", "[shims.make]\nenabled = \"no\"\n"),
-    s("shims.*.background", "[shims.make]\nbackground = \"no\"\n"),
-    s("shims.*.defer", "[shims.make]\ndefer = \"no\"\n"),
-    s("shims.*.tty_only", "[shims.make]\ntty_only = \"no\"\n"),
-    s("shims.*.only", "[shims.make]\nonly = 5\n"),
-    s("shims.*.skip", "[shims.make]\nskip = [\"/(/\"]\n"),
-    s("shims.*.nested", "[shims.make]\nnested = \"sometimes\"\n"),
-    s("shims.*.group", "[shims.make]\ngroup = \"a b\"\n"),
-    s("shims.*.kind", "[shims.make]\nkind = \"a\\nb\"\n"),
+    s("shims.*.runs", "[shims.true]\nruns = [\"\"]\n"),
+    s("shims.*.real", "[shims.true]\nreal = \"bin/make\"\n"),
+    s("shims.*.stamp", "[shims.true]\nstamp = \"sometimes\"\n"),
+    s("shims.*.queue", "[shims.true]\nqueue = 5\n"),
+    s("shims.*.exclusive", "[shims.true]\nexclusive = \"no\"\n"),
+    s("shims.*.priority", "[shims.true]\npriority = \"high\"\n"),
+    s("shims.*.max_wait", "[shims.true]\nmax_wait = \"soon\"\n"),
+    s("shims.*.then", "[shims.true]\nthen = \"maybe\"\n"),
+    s("shims.*.enabled", "[shims.true]\nenabled = \"no\"\n"),
+    s("shims.*.background", "[shims.true]\nbackground = \"no\"\n"),
+    s("shims.*.defer", "[shims.true]\ndefer = \"no\"\n"),
+    s("shims.*.tty_only", "[shims.true]\ntty_only = \"no\"\n"),
+    s("shims.*.only", "[shims.true]\nonly = 5\n"),
+    s("shims.*.skip", "[shims.true]\nskip = [\"/(/\"]\n"),
+    s("shims.*.nested", "[shims.true]\nnested = \"sometimes\"\n"),
+    s("shims.*.group", "[shims.true]\ngroup = \"a b\"\n"),
+    s("shims.*.kind", "[shims.true]\nkind = \"a\\nb\"\n"),
     s("groups.*.enabled", "[groups.g]\nenabled = \"no\"\n"),
 ];
 
+/// A later command a sample's file is read by, with what it is asked.
+struct Later {
+    args: &'static [&'static str],
+    /// A shim (`true`, the samples' own) called through the shims, installed first.
+    call: bool,
+}
+
+/// What every later command is asked to read, once a file is allowed: the configuration, the
+/// shims, a call's plan, a shim called, and each command that reads a key only at its use (the
+/// queue's held runs, the notes' template, a hold with notes, a wait). A tracker's keys are all
+/// read whole as the configuration is built, and no command here asks a tracker over the
+/// network.
+fn later() -> Vec<Later> {
+    let mut v = vec![
+        Later {
+            args: &["config"],
+            call: false,
+        },
+        Later {
+            args: &["shims", "list"],
+            call: false,
+        },
+        Later {
+            args: &["config", "--for", "--", "true"],
+            call: false,
+        },
+        Later {
+            args: &["shims", "install"],
+            call: true,
+        },
+        Later {
+            args: &["await", "--until", "ended", "no-such-kind"],
+            call: false,
+        },
+    ];
+    if cfg!(feature = "held") {
+        v.extend([
+            Later {
+                args: &["queue", "held"],
+                call: false,
+            },
+            Later {
+                args: &["queue", "notes", "--template"],
+                call: false,
+            },
+            Later {
+                args: &[
+                    "queue", "hold", "--for", "a", "--notes", "notes.md", "ci", "--", "true",
+                ],
+                call: false,
+            },
+        ]);
+    }
+    v
+}
+
+/// Where a later command refuses a sample's file for what it says: it fails naming the
+/// sample's key (its last named part), or the file. What a command refuses for another reason
+/// (a wait for a kind never run, a hold with no window) names neither.
+fn refused(p: &Project, s: Option<&Sample>, l: &Later) -> Option<String> {
+    let o = p.run(l.args, None);
+    let mut said = (o.code, o.stderr);
+    if l.call && said.0 == 0 {
+        let mut c = p.program("true");
+        let path = format!(
+            "{}:{}",
+            p.shims_dir().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        c.env("PATH", path);
+        let o = c.output().unwrap();
+        said = (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        );
+    }
+    let leaf = s.and_then(|s| s.rule.rsplit('.').find(|w| *w != "*"));
+    let names = |w: &str| said.1.contains(w);
+    let shape =
+        leaf.is_some_and(names) || names("linear-time.toml") || names("linear-time.shims.toml");
+    (said.0 != 0 && shape).then(|| {
+        format!(
+            "`lt {}`{}: exit {}: {}",
+            l.args.join(" "),
+            if l.call { ", then the shim called" } else { "" },
+            said.0,
+            said.1.trim()
+        )
+    })
+}
+
 /// The whole: for every key a rule holds back, no file `lt allow` accepts is refused by a later
 /// command. A malformed value is refused by `lt allow` (naming it), or the file it allowed is
-/// read by every later command. The samples name every such key, so a key added later without
-/// one fails here.
+/// read by every later command. Every such key has a sample here, by the key (a unit test of
+/// `levels::trust` walks the keys and asks for each), so a key added later without one fails.
 #[test]
 fn no_file_lt_allow_accepts_is_refused_by_a_later_command() {
-    use linear_time::levels::trust::{CONFIG, SHIMS, When};
+    const SHIM: &str = "[shims.true]\n";
+    const NOTES: &str = "## Why\nbecause\n";
     let mut wrong = vec![];
-    for r in CONFIG.iter().chain(SHIMS) {
-        if !matches!(r.when, When::Never) && !SAMPLES.iter().any(|s| s.rule == r.key) {
-            wrong.push(format!("no sample for {}", r.key));
+    // Well-formed, every later command reads it: what the samples break is theirs alone.
+    let p = project(Some(U_TRACKER), "", Some(SHIM));
+    p.write("notes.md", NOTES);
+    p.ok(&["allow", "--yes"]);
+    for l in later() {
+        if let Some(r) = refused(&p, None, &l) {
+            wrong.push(format!("well-formed: {r}"));
         }
     }
-    // Well-formed, every later command reads it: what the samples break is theirs alone.
-    let p = project(Some(U_TRACKER), "", Some("[shims.make]\n"));
-    p.ok(&["allow", "--yes"]);
-    for args in LATER {
-        p.ok(args);
-    }
     for s in SAMPLES {
-        let p = project(s.user, s.config, s.shims.or(Some("[shims.make]\n")));
+        let p = project(s.user, s.config, s.shims.or(Some(SHIM)));
+        p.write("notes.md", NOTES);
         let allow = p.run(&["allow", "--yes"], None);
         if allow.code != 0 {
             continue;
         }
-        for args in LATER {
-            let o = p.run(args, None);
-            if o.code != 0 {
-                wrong.push(format!(
-                    "{} ({:?}{}): allowed, then `lt {}` refused it: {}",
-                    s.rule,
-                    s.config,
-                    s.shims
-                        .map(|t| format!(", shims {t:?}"))
-                        .unwrap_or_default(),
-                    args.join(" "),
-                    o.stderr.trim()
-                ));
-                break;
-            }
+        if let Some(r) = later().iter().find_map(|l| refused(&p, Some(s), l)) {
+            wrong.push(format!(
+                "{} ({:?}{}): allowed, then {r}",
+                s.rule,
+                s.config,
+                s.shims
+                    .map(|t| format!(", shims {t:?}"))
+                    .unwrap_or_default(),
+            ));
         }
     }
     none_wrong("allowed, then refused", &wrong);
+}
+
+/// Where a key names a file, `lt allow` judges where it leads as the command that reads it
+/// does: a notes' template that is a link leading out of the project is refused, naming the
+/// key; one not there (yet) is said in a line, and the file allowed.
+#[test]
+fn lt_allow_judges_where_the_template_leads() {
+    let p = project(
+        None,
+        "[queue.held]\nnotes = \"optional\"\nnotes_template = \"link.md\"\n",
+        None,
+    );
+    std::os::unix::fs::symlink("/etc/hosts", p.path().join("link.md")).unwrap();
+    let e = p.fails(&["allow", "--yes"]);
+    assert!(
+        e.contains("notes_template") && e.contains("leads outside the project"),
+        "{e}"
+    );
+    assert!(!store(&p).exists(), "nothing allowed");
+    let p = project(
+        None,
+        "[queue.held]\nnotes = \"optional\"\nnotes_template = \"missing.md\"\n",
+        None,
+    );
+    let out = p.ok(&["allow", "--yes"]);
+    assert!(
+        out.contains("notes_template") && out.contains("is not there"),
+        "{out}"
+    );
+    assert!(store(&p).exists(), "allowed");
+}
+
+/// The shims laid together are read at `lt allow` as every command reads them: two shims
+/// whose names differ only in case, one the user's and one the project's, are refused there,
+/// though each file reads well alone.
+#[test]
+fn lt_allow_reads_the_shims_laid_together() {
+    let p = project(None, "", Some("[shims.tool]\n"));
+    p.write(".user-config/linear-time/config.toml", "");
+    p.write(
+        ".user-config/linear-time/linear-time.shims.toml",
+        "[shims.Tool]\n",
+    );
+    let e = p.fails(&["allow", "--yes"]);
+    assert!(e.contains("differ only in case"), "{e}");
+    assert!(!store(&p).exists(), "nothing allowed");
 }
