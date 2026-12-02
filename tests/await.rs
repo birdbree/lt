@@ -78,9 +78,12 @@ impl Drop for Going {
 
 /// Kills a process group.
 fn kill_group(g: i64) {
-    let _ = Command::new("kill")
-        .args(["-KILL", &format!("-{g}")])
-        .status();
+    kill(&format!("-{g}"));
+}
+
+/// Kills a process (`-N`: a group) outright.
+fn kill(target: &str) {
+    let _ = Command::new("kill").args(["-KILL", "--", target]).status();
 }
 
 /// `lt ARGS` started in `p`, and the run it begins once its start line is kept: the latest start
@@ -417,9 +420,7 @@ fn a_lost_run_is_said_lost() {
     let r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
     until("its group", || r.group(&p).is_some());
     kill_group(r.group(&p).unwrap());
-    let _ = Command::new("kill")
-        .args(["-KILL", &r.pid.to_string()])
-        .status();
+    kill(&r.pid.to_string());
     let (out, _) = awaited(&p, &["--until", "ended", "--max", "20s", &r.id]);
     assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
     assert!(
@@ -438,9 +439,7 @@ fn a_run_whose_command_outlives_its_lt_is_still_going() {
     let r = start(&p, "k", &["run", "k", "--", "sleep", "60"]);
     until("its group", || r.group(&p).is_some());
     let g = r.group(&p).unwrap();
-    let _ = Command::new("kill")
-        .args(["-KILL", &r.pid.to_string()])
-        .status();
+    kill(&r.pid.to_string());
     let (out, _) = awaited(&p, &["--until", "ended", "--max", "2s", &r.id]);
     kill_group(g);
     assert_eq!(out.code, 124, "{}{}", out.stdout, out.stderr);

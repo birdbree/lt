@@ -331,19 +331,17 @@ impl Kept {
 
     /// What is left of a late run, in words, with what it rests on.
     pub(super) fn left_words(&self, k: &Known, taken: f64) -> String {
-        match self.left_minutes(k, taken) {
-            Some((m, longer, of)) => format!(
+        if let Some((m, longer, of)) = self.left_minutes(k, taken) {
+            return format!(
                 "about {} left, by {longer} of its {of} runs that took longer",
                 duration(m, false)
-            ),
-            None => {
-                let (of, _) = self.longer(k, taken);
-                if of == 0 {
-                    "no run of it here to say what is left".into()
-                } else {
-                    format!("longer than any of its {of} runs before; nothing to say what is left")
-                }
-            }
+            );
+        }
+        let (of, _) = self.longer(k, taken);
+        if of == 0 {
+            "no run of it here to say what is left".into()
+        } else {
+            format!("longer than any of its {of} runs before; nothing to say what is left")
         }
     }
 }
