@@ -56,6 +56,8 @@ pub(super) struct Known {
     pub(super) held: Option<HeldNow>,
     /// A deferred run's: when it was held, for which is the last run begun here.
     pub(super) added: Option<f64>,
+    /// A held run named by the id its class deferred it as: that id, said beside `#N`.
+    pub(super) deferred_as: Option<String>,
     /// The order its latest start or leaving line was read in: of two begun in the same
     /// instant, the later kept.
     seq: usize,
@@ -80,6 +82,11 @@ pub(super) enum HeldNow {
     },
     /// Stopped while it ran, and by whom.
     Stopped { by: Option<String> },
+    /// Being stopped: going until its attempt is over; since then, its starter's process.
+    Stopping {
+        t0: f64,
+        pid: Option<(i64, Option<u64>)>,
+    },
     /// Over without running (cancelled, left for good, set aside), or a later lt's: why.
     Over { why: String },
     /// A run its class deferred, named by its own id: held as `#n` for `window`.
@@ -165,9 +172,19 @@ impl Known {
         if !self.id.starts_with('#') {
             return format!("{} ({})", self.kind, self.id);
         }
-        match &self.run_id {
-            Some(r) => format!("{} {} (run {r})", self.id, self.kind),
-            None => format!("{} {}", self.id, self.kind),
+        let words: Vec<String> = [
+            self.run_id.as_ref().map(|r| format!("run {r}")),
+            self.deferred_as
+                .as_ref()
+                .map(|d| format!("deferred as {d}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if words.is_empty() {
+            format!("{} {}", self.id, self.kind)
+        } else {
+            format!("{} {} ({})", self.id, self.kind, words.join("; "))
         }
     }
 
@@ -186,6 +203,11 @@ impl Known {
             },
             HeldNow::Over { why } => Now::Left { why: why.clone() },
             HeldNow::Stopped { by } => Now::Stopped { by: by.clone() },
+            HeldNow::Stopping { t0, pid } => Now::Going {
+                t0: *t0,
+                estimate: self.running.and_then(|r| r.1),
+                pid: *pid,
+            },
             HeldNow::Ended {
                 exit,
                 t0,
