@@ -247,6 +247,8 @@ pub fn prepare(qs: &Queues, clock: &Clock, req: &Request) -> Prep {
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     };
     Prep::Queued(Box::new(Prepared {
         conf: conf.clone(),
