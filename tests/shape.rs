@@ -658,32 +658,36 @@ fn later() -> Vec<Later> {
 /// Where a later command refuses a sample's file for what it says: it fails naming the
 /// sample's key (its last named part), or the file. What a command refuses for another reason
 /// (a wait for a kind never run, a hold with no window) names neither.
-fn refused(p: &Project, s: Option<&Sample>, l: &Later) -> Option<String> {
-    let o = p.run(l.args, None);
-    let mut said = (o.code, o.stderr);
-    if l.call && said.0 == 0 {
-        let mut c = p.program("true");
+fn refused(p: &Project, sample: Option<&Sample>, step: &Later) -> Option<String> {
+    let first = p.run(step.args, None);
+    let mut said = (first.code, first.stderr);
+    if step.call && said.0 == 0 {
+        let mut call = p.program("true");
         let path = format!(
             "{}:{}",
             p.shims_dir().display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        c.env("PATH", path);
-        let o = c.output().unwrap();
+        call.env("PATH", path);
+        let ran = call.output().unwrap();
         said = (
-            o.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&o.stderr).into_owned(),
+            ran.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&ran.stderr).into_owned(),
         );
     }
-    let leaf = s.and_then(|s| s.rule.rsplit('.').find(|w| *w != "*"));
+    let leaf = sample.and_then(|x| x.rule.rsplit('.').find(|w| *w != "*"));
     let names = |w: &str| said.1.contains(w);
     let shape =
         leaf.is_some_and(names) || names("linear-time.toml") || names("linear-time.shims.toml");
     (said.0 != 0 && shape).then(|| {
         format!(
             "`lt {}`{}: exit {}: {}",
-            l.args.join(" "),
-            if l.call { ", then the shim called" } else { "" },
+            step.args.join(" "),
+            if step.call {
+                ", then the shim called"
+            } else {
+                ""
+            },
             said.0,
             said.1.trim()
         )
