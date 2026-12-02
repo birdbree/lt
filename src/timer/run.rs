@@ -455,10 +455,7 @@ const NESTED_KEPT: usize = 16;
 fn nested_not_yet_said(c: &crate::config::Config) -> bool {
     // SAFETY: getpgrp only reads this process's group.
     let group = unsafe { libc::getpgrp() };
-    let Some(started) = u32::try_from(group)
-        .ok()
-        .and_then(fsutil::process_started)
-    else {
+    let Some(started) = u32::try_from(group).ok().and_then(fsutil::process_started) else {
         return true;
     };
     let key = format!("{group}:{started}");
