@@ -5227,7 +5227,7 @@ fn a_hook_that_fails_or_runs_past_its_limit_changes_nothing() {
     let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
     assert!(show.contains("on_end: exit 3 (hook.log)"), "{show}");
 
-    let p = hooked_project(r#""{id}""#, "sleep 30 & echo $! > bgpid; wait");
+    let p = hooked_project(r#""{id}""#, "sleep 120 & echo $! > bgpid; wait");
     hold(&p, "a", "true");
     let began = Instant::now();
     let o = at_with(
@@ -5255,9 +5255,18 @@ fn a_hook_that_fails_or_runs_past_its_limit_changes_nothing() {
     );
     let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
     assert!(show.contains("on_end: stopped"), "{show}");
-    // Its group with it: the child it started is gone too, not its shell alone.
+    // Its group with it: the child it started is gone too, not its shell alone (within
+    // seconds; one left is killed here, so a failing run leaves nothing going).
     let child = std::fs::read_to_string(p.path().join("bgpid")).unwrap();
-    until("the hook's child gone", || !alive(&p, &child));
+    let gone = Instant::now() + Duration::from_secs(5);
+    while alive(&p, &child) && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = alive(&p, &child);
+    if left {
+        let _ = p.program("kill").args(["-9", child.trim()]).status();
+    }
+    assert!(!left, "the hook's child lives on after its limit");
 }
 
 /// A hook that exits within its limit, leaving a process going in its session: that process is
