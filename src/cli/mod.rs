@@ -229,11 +229,15 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             any: _,
             all,
             last: _,
+            kind,
+            id,
             status,
             json,
         } => {
             return crate::awaiting::cmd_await(&crate::awaiting::Ask {
                 runs,
+                kinds: kind,
+                ids: id,
                 until,
                 max,
                 past,

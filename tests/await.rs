@@ -660,3 +660,143 @@ fn files(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
     out.sort();
     out
 }
+
+// ------------------------------------------------------------------ what review found
+
+/// A line kept by hand in `p`'s start lines, as `lt run` keeps one.
+fn start_line(p: &Project, line: &serde_json::Value) {
+    let file = p.state_dir().join("runs/starts-test-machine-2031-03.jsonl");
+    linear_time::fsutil::append_line(&file, &line.to_string()).unwrap();
+}
+
+/// A name that is both a kind known here and the beginning of a run's id is refused, naming
+/// both; `--kind` and `--id` say which it is.
+#[test]
+fn a_name_that_is_both_a_kind_and_an_ids_beginning_is_refused() {
+    let p = project("");
+    p.ok(&["run", "first", "--", "true"]);
+    let id = starts_of(&p, "first")[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let kind = id[..6].to_string();
+    let r = start(&p, &kind, &["run", &kind, "--", "sleep", "3"]);
+    let (out, took) = awaited(&p, &[&kind]);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    let said = format!("{}{}", out.stdout, out.stderr);
+    assert!(
+        said.contains(&id) && said.contains("--kind") && said.contains("--id"),
+        "{said}"
+    );
+    assert!(took < Duration::from_secs(5), "took {took:?}");
+    let (out, _) = awaited(&p, &["--until", "ended", "--kind", &kind]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.starts_with(&format!("ended: {kind} ({})", r.id)),
+        "{}",
+        out.stdout
+    );
+    let (out, _) = awaited(&p, &["--id", &kind]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.starts_with(&format!("ended: first ({id})")),
+        "{}",
+        out.stdout
+    );
+}
+
+/// A run's lt is known by its pid and its start together: a start line, or a waiting ticket,
+/// whose pid is alive but was another process's start is no run going or waiting, and is lost.
+#[test]
+fn a_pid_taken_by_another_process_is_not_the_run() {
+    let p = project("");
+    p.ok(&["run", "x", "--", "true"]);
+    let mut sleeper = Command::new("sleep").arg("60").spawn().unwrap();
+    let pid = sleeper.id();
+    let not_its_own = linear_time::fsutil::process_started(pid).unwrap() + 1_000_000;
+    start_line(
+        &p,
+        &serde_json::json!({"event": "start", "id": "feedface0001", "kind": "k", "sig": "k",
+            "pid": pid, "pid_start": not_its_own, "host": linear_time::fsutil::hostname(),
+            "t0": 1_930_384_800.0, "machine": "test-machine"}),
+    );
+    let mut wrong = vec![];
+    let (out, took) = awaited(&p, &["--until", "ended", "--max", "20s", "feedface0001"]);
+    if out.code != 0 || !out.stdout.starts_with("lost: k (feedface0001)") || took.as_secs() > 10 {
+        wrong.push(format!("start line: {} {} {took:?}", out.code, out.stdout));
+    }
+    let (out, _) = awaited(&p, &["--max", "20s", "k"]);
+    if out.code != 2 {
+        wrong.push(format!("by kind: {} {}", out.code, out.stdout));
+    }
+    let mut t: Ticket = serde_json::from_str(&format!(
+        r#"{{"id": "{:024}-{pid}", "pid": {pid}, "host": "{}", "class": "default", "label": "w",
+            "came": 1930384800.0, "pid_start": {not_its_own}, "run": "feedface0002", "root": "{}"}}"#,
+        2,
+        linear_time::fsutil::hostname(),
+        p.path().display()
+    ))
+    .unwrap();
+    t.started = None;
+    let dir = queue_dir(&p);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{}.json", t.id)),
+        serde_json::to_string(&t).unwrap(),
+    )
+    .unwrap();
+    let (out, took) = awaited(&p, &["--until", "ended", "--max", "20s", "feedface0002"]);
+    if out.code != 0 || !out.stdout.starts_with("lost: w (feedface0002)") || took.as_secs() > 10 {
+        wrong.push(format!("ticket: {} {} {took:?}", out.code, out.stdout));
+    }
+    let _ = sleeper.kill();
+    let _ = sleeper.wait();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A `--max` or `--past` too large for a wait, or an `[await] max` so, is refused in lt's
+/// words, exit 2: never a panic.
+#[test]
+fn a_duration_too_large_is_refused() {
+    let p = project("");
+    p.ok(&["run", "k", "--", "true"]);
+    let mut wrong = vec![];
+    for args in [
+        ["--max", "99999999999999999999 d"],
+        ["--past", "99999999999999999999 d"],
+    ] {
+        let (out, _) = awaited(&p, &args);
+        if out.code != 2 || out.stderr.contains("panicked") {
+            wrong.push(format!("{args:?}: {} {}", out.code, out.stderr));
+        }
+    }
+    let q = project("[await]\nmax = \"99999999999999999999 d\"\n");
+    let (out, _) = awaited(&q, &[]);
+    if out.code != 2 || out.stderr.contains("panicked") {
+        wrong.push(format!("[await] max: {} {}", out.code, out.stderr));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A run ended with no exit kept (an older lt's end line) is said so, and is 1 under
+/// `--status`, as a lost run is: never taken for a success.
+#[test]
+fn an_ended_run_whose_exit_is_not_known_is_one_under_status() {
+    let p = project("");
+    p.ok(&["run", "x", "--", "true"]);
+    start_line(
+        &p,
+        &serde_json::json!({"event": "start", "id": "abad1dea0001", "kind": "k", "sig": "k",
+            "pid": 1, "host": linear_time::fsutil::hostname(), "t0": 1_930_384_800.0,
+            "machine": "test-machine"}),
+    );
+    start_line(
+        &p,
+        &serde_json::json!({"event": "end", "id": "abad1dea0001"}),
+    );
+    let (out, _) = awaited(&p, &["abad1dea0001"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("exit not known"), "{}", out.stdout);
+    let (out, _) = awaited(&p, &["--status", "abad1dea0001"]);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+}

@@ -42,6 +42,9 @@ pub const MAX: f64 = 4.0 * 3600.0;
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub runs: Vec<String>,
+    /// Names taken as kinds alone (`--kind`), and as ids alone (`--id`).
+    pub kinds: Vec<String>,
+    pub ids: Vec<String>,
     pub until: AwaitUntil,
     pub max: Option<String>,
     pub past: Option<String>,

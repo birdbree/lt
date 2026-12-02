@@ -231,8 +231,14 @@ pub(super) enum Cmd {
         #[arg(long)]
         all: bool,
         /// The last run started here (what naming none does)
-        #[arg(long, conflicts_with = "runs")]
+        #[arg(long, conflicts_with_all = ["runs", "kind", "id"])]
         last: bool,
+        /// A kind, taken as a kind alone (where a name could also be an id's beginning)
+        #[arg(long, value_name = "K")]
+        kind: Vec<String>,
+        /// An id or its beginning, taken as an id alone
+        #[arg(long, value_name = "I")]
+        id: Vec<String>,
         /// Exit with the run's own exit where it ended (1 where it was lost)
         #[arg(long)]
         status: bool,
