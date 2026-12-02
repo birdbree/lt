@@ -4689,7 +4689,7 @@ fn mine_shows_a_reports_first_lines_of_text() {
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     p.write(
         "r.md",
-        "# Night run\n\n## Outcome\n\nall green\n---\n```\nbuild ok\n```\n## Next\nnothing to do\nnot shown\n",
+        "# Night run\n\n## Outcome\n\nall green\n---\n```\n\nbuild ok\n```\n## Next\nnothing to do\nnot shown\n",
     );
     let o = at(&p, MORNING, &["queue", "report", "1", "r.md"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
@@ -4700,8 +4700,9 @@ fn mine_shows_a_reports_first_lines_of_text() {
     for not in ["Night run", "Outcome", "| ---", "| ```", "not shown"] {
         assert!(!mine.contains(not), "{not}: {mine}");
     }
+    assert!(!mine.lines().any(|l| l.trim_end() == "|"), "a blank line shown: {mine}");
     assert!(
-        mine.contains("12 lines in all (lt queue report 1)"),
+        mine.contains("13 lines in all (lt queue report 1)"),
         "{mine}"
     );
     let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
