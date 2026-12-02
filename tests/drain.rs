@@ -4654,6 +4654,11 @@ fn a_report_is_kept_whole_replaced_whole_and_shown_three_lines_redacted() {
     p.write("r2.md", "second account\n");
     let o = at(&p, MORNING, &["queue", "report", "1", "r2.md"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout.contains("replacing the report of attempt 1"),
+        "{}",
+        o.stdout
+    );
     assert_eq!(
         at(&p, MORNING, &["queue", "report", "1"]).stdout,
         "second account\n"
@@ -4886,4 +4891,78 @@ fn with_held_runs_off_the_marks_still_work() {
         let o = at(&p, MORNING, args);
         assert_eq!(o.code, 0, "{args:?}: {}{}", o.stdout, o.stderr);
     }
+}
+
+/// After an acknowledgement, a retry that never reaches its next start (cancelled before it,
+/// or left for good at it) is over again, and unseen: a mark is of the attempt the run's outcome
+/// is, not of its last start.
+#[test]
+fn an_ack_does_not_cover_a_retry_cancelled_before_it_started() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "ack", "1"]);
+    let o = at(&p, MORNING, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(&p, MORNING, &["queue", "cancel", "1", "--by", "bo"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let v = json_at(
+        &p,
+        MORNING,
+        &["queue", "mine", "--asker", "ana", "--unseen"],
+        &[],
+    );
+    assert_eq!(ids(&v), [1], "{v}");
+    assert_eq!(v["runs"][0]["attempt"], 2, "{v}");
+    let o = at(&p, MORNING, &["queue", "ack", "1"]);
+    assert!(
+        o.stdout.contains("#1 acknowledged"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    let m = marks(&p, 1);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert_eq!(m[1]["attempt"], 2, "{m:?}");
+}
+
+/// The same for a retry whose next start finds its directory gone: it leaves for good, and the
+/// asker has news.
+#[test]
+fn an_ack_does_not_cover_a_retry_left_for_good() {
+    let p = project(NIGHT);
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = p.run_at(
+        &sub,
+        &[
+            "queue", "hold", "--for", "in sub", "--asker", "ana", "ci", "--", "true",
+        ],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "ack", "1"]);
+    let o = at(&p, MORNING, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    std::fs::remove_dir(&sub).unwrap();
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert!(o.stdout.contains("#1 left"), "{}{}", o.stdout, o.stderr);
+    let v = json_at(
+        &p,
+        NEXT_NIGHT,
+        &["queue", "mine", "--asker", "ana", "--unseen"],
+        &[],
+    );
+    assert_eq!(ids(&v), [1], "{v}");
+    assert_eq!(v["runs"][0]["state"], "left", "{v}");
+    let o = at(&p, NEXT_NIGHT, &["queue", "ack", "1"]);
+    assert!(
+        o.stdout.contains("#1 acknowledged"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
 }
