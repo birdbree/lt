@@ -219,26 +219,25 @@ fn failure(mark: &Value) -> Option<String> {
             "on_end ran past its limit and was stopped (its words in {LOG})"
         ));
     }
-    match mark["exit"].as_i64() {
-        Some(0) => None,
-        Some(x) => Some(format!("on_end exited {x} (its words in {LOG})")),
-        None => None,
-    }
+    mark["exit"]
+        .as_i64()
+        .filter(|x| *x != 0)
+        .map(|x| format!("on_end exited {x} (its words in {LOG})"))
 }
 
-/// The latest hook mark of `e`, of the attempt `k` where given.
-fn latest(state: &Path, e: &Entry, k: Option<Option<u64>>) -> Option<Value> {
+/// The latest hook mark of `e` that `of` takes.
+fn latest(state: &Path, e: &Entry, of: impl Fn(&Value) -> bool) -> Option<Value> {
     super::marks::raw(state, e.run.id)
         .into_iter()
         .rev()
-        .find(|m| m["mark"] == "hook" && k.is_none_or(|k| m["attempt"].as_u64() == k))
+        .find(|m| m["mark"] == "hook" && of(m))
 }
 
 /// What a drain says of the hook of the attempt that just ended, where it did not go well (its
 /// starter's words went to the run's log).
 pub fn said_after(state: &Path, e: &Entry) -> Option<String> {
     let k = super::marks::outcome_attempt(&e.events);
-    latest(state, e, Some(k))
+    latest(state, e, |m| m["attempt"].as_u64() == k)
         .as_ref()
         .and_then(failure)
         .map(|w| format!("{}'s {w}", e.tag()))
@@ -246,7 +245,7 @@ pub fn said_after(state: &Path, e: &Entry) -> Option<String> {
 
 /// What `show` says of the latest hook: `on_end: exit 0`, or how it failed.
 pub fn show_line(state: &Path, e: &Entry) -> Option<String> {
-    let m = latest(state, e, None)?;
+    let m = latest(state, e, |_| true)?;
     Some(if let Some(why) = m["error"].as_str() {
         format!("on_end: not run: {why}")
     } else if m["stopped"] == true {

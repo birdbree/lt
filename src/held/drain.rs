@@ -421,17 +421,25 @@ fn start_claimed(
         with_attempt(more, attempt),
     )?;
     test_point("ended")?;
-    let stopped = super::read(state, n).ok().flatten().is_some_and(|now| {
-        super::attempt_lines(&now.events, attempt)
-            .iter()
-            .any(|ev| ev.event == "stopped")
-    });
+    ended_hook(c, state, e, attempt, code);
+    Ok(code)
+}
+
+/// The hook of an attempt its starter ended: `stopped` where a `cancel --running` came first.
+fn ended_hook(c: &Config, state: &Path, e: &Entry, attempt: Option<u64>, code: i32) {
+    let stopped = super::read(state, e.run.id)
+        .ok()
+        .flatten()
+        .is_some_and(|now| {
+            super::attempt_lines(&now.events, attempt)
+                .iter()
+                .any(|ev| ev.event == "stopped")
+        });
     let end = super::hook::End {
         state: if stopped { "stopped" } else { "ended" },
         exit: Some(i64::from(code)),
     };
     super::hook::on_end(c, state, e, attempt, &end);
-    Ok(code)
 }
 
 /// What the record's lines of a held run keep of it: its number, window, how long it was held
