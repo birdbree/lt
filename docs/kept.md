@@ -45,6 +45,7 @@ In your state, `~/.local/state/linear-time/projects/<name>-<hash>/` (or under
 | `held/drain/<window>.lock`, `.pid` | a drain's lock on its window, and the process holding it (since 1.1) |
 | `held/config.json` | the configuration the checkout's held runs were held under (`LINEAR_TIME_CONFIG`'s value as an absolute path, made from the working directory of the hold, or none), written when one is held and none is still held; a hold under another is refused (since 1.1) |
 | `nested-said` | the run whose nested runs asked to queue were last told they do not wait (its process group, and when its leader started), so it is said once inside each run (since 1.1.1) |
+| `classes-said` | the classes of project files not yet allowed that a run last said it was classed without (each file and its SHA-256, hashed together), so that line is said once for each file and content (since 1.1) |
 
 Beside the projects, in `~/.local/state/linear-time/` (or under `$XDG_STATE_HOME`):
 `drain-wait.lock`, the lock of `lt queue drain --wait`, one a user, and `drain-wait.pid`, the
