@@ -1094,7 +1094,7 @@ const STARTED_BARE: &[(&str, &str, usize, &str)] = &[
     (
         "await.rs",
         "\"sleep\"",
-        2,
+        3,
         "a process to stand for a run: reads nothing",
     ),
     (
