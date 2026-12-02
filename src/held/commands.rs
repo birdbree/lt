@@ -157,6 +157,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         bail!("--for says what the run is for, for whoever reads it later: it is needed");
     }
     let w = window(c, h.window)?;
+    let asker = h.asker.map(String::from).or_else(super::marks::asker_var);
     let notes = h.notes.map(super::notes::read_given).transpose()?;
     super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
@@ -171,7 +172,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             dir: String::new(),
             window: w.name.clone(),
             for_: h.for_.to_string(),
-            asker: h.asker.map(String::from),
+            asker: asker.clone(),
             group: crate::queue::group_of(&c.queue, None),
             added: 0.0,
             host: String::new(),
@@ -184,7 +185,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             class: None,
             deferred: None,
         },
-        h.asker,
+        asker.as_deref(),
         notes.as_ref(),
     )?;
     if let Some(f) = super::window_not_allowed(c, &w.name) {
@@ -388,7 +389,7 @@ fn overlapping(plans: &[Plan]) -> Vec<(String, String)> {
     out
 }
 
-fn entry(c: &Config, id: &str) -> Result<Entry> {
+pub(super) fn entry(c: &Config, id: &str) -> Result<Entry> {
     let n = super::id_of(id)?;
     super::read(&c.state_dir, n)?.ok_or_else(|| {
         Error(format!(
@@ -443,6 +444,9 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
             ),
             None => println!("  notes: gone (notes.md is no longer in its directory)"),
         }
+    }
+    if let Some(l) = super::marks::show_line(c, r.id)? {
+        println!("  {l}");
     }
     if e.state == State::SetAside {
         let by = e
