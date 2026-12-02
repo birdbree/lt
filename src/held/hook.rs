@@ -282,7 +282,7 @@ pub fn doctor(id: &'static str, c: &Config) -> Vec<crate::doctor::Finding> {
             .into_iter()
             .filter(|d| d.is_absolute())
             .filter_map(|d| std::fs::read_dir(d).ok())
-            .flat_map(|entries| entries.flatten())
+            .flat_map(Iterator::flatten)
             .filter(|f| f.file_name().to_str() == Some(program.as_str()))
             .any(|f| {
                 runnable(std::fs::metadata(f.path())) && !crate::shims::is_shim(&f.path(), &lt)
