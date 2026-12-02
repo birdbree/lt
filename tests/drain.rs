@@ -4700,7 +4700,10 @@ fn mine_shows_a_reports_first_lines_of_text() {
     for not in ["Night run", "Outcome", "| ---", "| ```", "not shown"] {
         assert!(!mine.contains(not), "{not}: {mine}");
     }
-    assert!(!mine.lines().any(|l| l.trim_end() == "|"), "a blank line shown: {mine}");
+    assert!(
+        !mine.lines().any(|l| l.trim_end() == "|"),
+        "a blank line shown: {mine}"
+    );
     assert!(
         mine.contains("13 lines in all (lt queue report 1)"),
         "{mine}"
