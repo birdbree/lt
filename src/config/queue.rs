@@ -101,16 +101,7 @@ pub(super) fn queues_of(
             },
         );
     }
-    let mut windows = std::collections::BTreeMap::new();
-    for (name, w) in &q.windows {
-        let keys = window_keys(name, w, at)?;
-        if combined {
-            windows.insert(name.clone(), window_of(name, keys, at)?);
-        }
-    }
-    if combined {
-        defer_names_a_window(&default.classes, &windows, at)?;
-    }
+    let windows = windows_of(q, &default.classes, at, combined)?;
     template_form(q.held.notes_template.as_deref(), at)?;
     Ok(crate::queue::Queues {
         default,
@@ -125,6 +116,27 @@ pub(super) fn queues_of(
         held_notes_template: q.held.notes_template.clone(),
         held_on_end: on_end(q.held.on_end.as_ref(), at)?,
     })
+}
+
+/// `[queue.windows.NAME]`: each window's keys checked; `combined`, each window whole, and each
+/// class's `defer` naming one of them.
+fn windows_of(
+    q: &QueueT,
+    classes: &std::collections::BTreeMap<String, crate::queue::Class>,
+    at: &str,
+    combined: bool,
+) -> Result<std::collections::BTreeMap<String, crate::queue::window::Window>> {
+    let mut windows = std::collections::BTreeMap::new();
+    for (name, w) in &q.windows {
+        let keys = window_keys(name, w, at)?;
+        if combined {
+            windows.insert(name.clone(), window_of(name, keys, at)?);
+        }
+    }
+    if combined {
+        defer_names_a_window(classes, &windows, at)?;
+    }
+    Ok(windows)
 }
 
 /// Each class's `defer` names a window that is set.
@@ -242,6 +254,7 @@ fn template_form(t: Option<&str>, at: &str) -> Result<()> {
 /// A window's keys, each as it says itself: its name, its times, its days, how many at once.
 /// A nearer level may set some of a farther level's window, so they are judged together only
 /// once combined (`window_of`).
+#[derive(Clone, Copy)]
 struct WindowKeys {
     from: Option<u16>,
     until: Option<u16>,
