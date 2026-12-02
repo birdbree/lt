@@ -431,9 +431,9 @@ fn shown_lines(c: &Config, report: &Report) -> (Vec<String>, usize) {
     )
 }
 
-/// A report's lines of text: its lines less blank ones, headings (`#` to `######`), rules and
-/// a setext heading's underline (a line of `-`, `=`, `*` or `_` alone), and a code fence's own
-/// lines (a line inside a fence is text). Where none is left, its lines as they are: a report
+/// A report's lines of text: its lines less blank ones (inside a fence too), headings (`#` to
+/// `######`), rules and a setext heading's underline (a line of `-`, `=`, `*` or `_` alone), and
+/// a code fence's own lines (any other line inside a fence is text). Where none is left, its lines as they are: a report
 /// of headings alone shows its headings.
 pub fn text_lines(text: &str) -> Vec<&str> {
     let heading = |t: &str| {
@@ -454,7 +454,7 @@ pub fn text_lines(text: &str) -> Vec<&str> {
                 fenced = !fenced;
                 return false;
             }
-            fenced || !(t.is_empty() || heading(t) || rule(t))
+            !t.is_empty() && (fenced || !(heading(t) || rule(t)))
         })
         .collect();
     if text_only.is_empty() {
