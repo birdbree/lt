@@ -274,6 +274,12 @@ impl Kept {
         })
     }
 
+    /// Whether a run of this kind is known here: going, waiting or ended.
+    fn is_kind(&self, n: &str) -> bool {
+        self.runs.values().any(|k| k.here && k.kind == n)
+            || self.record.iter().any(|r| r.kind.as_deref() == Some(n))
+    }
+
     /// When the queue expects this waiting run to start, as a waiter reckons it of itself.
     pub(super) fn queue_start(&self, k: &Known, clock: &Clock) -> Option<f64> {
         let me = k.ticket.as_ref()?;
@@ -358,37 +364,59 @@ fn lines_of(state: &Path, here: bool, runs: &mut BTreeMap<String, Known>, seq: &
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         {
-            let Some(id) = v["id"].as_str().filter(|i| !i.is_empty()) else {
-                continue;
-            };
-            let k = runs.entry(id.to_string()).or_insert_with(|| Known {
-                id: id.to_string(),
-                ..Known::default()
-            });
-            k.here |= here;
-            *seq += 1;
-            if matches!(v["event"].as_str(), Some("start" | "left")) {
-                k.seq = *seq;
+            take_line(v, here, runs, seq);
+        }
+    }
+}
+
+/// One start line (a start, a group, an end, a leaving) into `runs` by its run's id.
+fn take_line(v: Value, here: bool, runs: &mut BTreeMap<String, Known>, seq: &mut usize) {
+    let Some(id) = v["id"].as_str().filter(|i| !i.is_empty()) else {
+        return;
+    };
+    let k = runs.entry(id.to_string()).or_insert_with(|| Known {
+        id: id.to_string(),
+        ..Known::default()
+    });
+    k.here |= here;
+    *seq += 1;
+    if matches!(v["event"].as_str(), Some("start" | "left")) {
+        k.seq = *seq;
+    }
+    match v["event"].as_str() {
+        Some("start") => {
+            k.kind = v["kind"].as_str().unwrap_or_default().to_string();
+            k.start = Some(v);
+        }
+        Some("group") => {
+            if let Some(g) = v["pgid"].as_i64() {
+                k.group = Some((g, v["pgid_start"].as_u64()));
             }
-            match v["event"].as_str() {
-                Some("start") => {
-                    k.kind = v["kind"].as_str().unwrap_or_default().to_string();
-                    k.start = Some(v);
-                }
-                Some("group") => {
-                    if let Some(g) = v["pgid"].as_i64() {
-                        k.group = Some((g, v["pgid_start"].as_u64()));
-                    }
-                }
-                Some("end") => k.end = Some(v),
-                Some("left") => {
-                    if k.kind.is_empty() {
-                        k.kind = v["kind"].as_str().unwrap_or_default().to_string();
-                    }
-                    k.left = Some(v);
-                }
-                _ => {}
+        }
+        Some("end") => k.end = Some(v),
+        Some("left") => {
+            if k.kind.is_empty() {
+                k.kind = v["kind"].as_str().unwrap_or_default().to_string();
             }
+            k.left = Some(v);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+impl Kept {
+    /// What these start lines of this checkout say, with no ticket and no record.
+    pub(super) fn of_lines(lines: &[Value]) -> Kept {
+        let mut runs = BTreeMap::new();
+        let mut seq = 0;
+        for v in lines {
+            take_line(v.clone(), true, &mut runs, &mut seq);
+        }
+        Kept {
+            runs,
+            record: vec![],
+            queues: vec![],
         }
     }
 }
@@ -416,10 +444,11 @@ fn later(a: &Known, b: &Known) -> std::cmp::Ordering {
 /// The ids the names given stand for, or the words that say why one names none.
 pub(super) fn resolve(
     kept: &Kept,
-    names: &[String],
+    ask: &super::Ask,
     clock: &Clock,
 ) -> std::result::Result<Vec<String>, String> {
-    if names.is_empty() {
+    let names = &ask.runs;
+    if names.is_empty() && ask.kinds.is_empty() && ask.ids.is_empty() {
         return kept
             .runs
             .values()
@@ -428,9 +457,30 @@ pub(super) fn resolve(
             .map(|k| vec![k.id.clone()])
             .ok_or_else(|| "not found: no run started here".to_string());
     }
-    let mut ids = vec![];
+    let mut found = vec![];
     for n in names {
-        let id = by_id(kept, n)?.map_or_else(|| by_kind(kept, n, clock), Ok)?;
+        // A name that is both a kind known here and an id's beginning is never guessed at.
+        let id = match by_id(kept, n)? {
+            Some(id) if kept.is_kind(n) => {
+                return Err(format!(
+                    "not found: {n:?} is a kind here and the beginning of run {id}'s id: say which, with --kind {n} or --id {n}"
+                ));
+            }
+            Some(id) => id,
+            None => by_kind(kept, n, clock)?,
+        };
+        found.push(id);
+    }
+    for i in &ask.ids {
+        found.push(by_id(kept, i)?.ok_or_else(|| {
+            format!("not found: no run's id begins {i:?}, here or in another checkout of yours")
+        })?);
+    }
+    for k in &ask.kinds {
+        found.push(by_kind(kept, k, clock)?);
+    }
+    let mut ids: Vec<String> = vec![];
+    for id in found {
         if !ids.contains(&id) {
             ids.push(id);
         }

@@ -15,6 +15,8 @@
 //! half a second of it.
 
 mod read;
+#[cfg(test)]
+mod tests;
 
 use std::time::{Duration, Instant};
 
@@ -95,7 +97,10 @@ impl Conf {
     pub fn of(max: Option<&str>, past: Option<&str>) -> std::result::Result<Conf, String> {
         let max = match max {
             Some(t) => crate::queue::seconds(t)
-                .ok_or_else(|| format!("max {t:?} is no duration (\"4 h\", \"30 min\")"))?,
+                .filter(|s| *s <= LONGEST)
+                .ok_or_else(|| {
+                    format!("max {t:?} is no duration of at most a year (\"4 h\", \"30 min\")")
+                })?,
             None => MAX,
         };
         let past = match past {
@@ -139,8 +144,13 @@ pub fn parse_duration(text: &str) -> Option<f64> {
     if n.is_empty() || unit.is_empty() {
         return None;
     }
-    crate::config::parse_days(&format!("{n} {unit}")).map(|d| d * 86_400.0)
+    crate::config::parse_days(&format!("{n} {unit}"))
+        .map(|d| d * 86_400.0)
+        .filter(|s| *s <= LONGEST)
 }
+
+/// The longest a wait, or a time past an estimate, may be: a year.
+pub const LONGEST: f64 = 366.0 * 86_400.0;
 
 /// `--past` and `[await] past`: a duration, or a share of the estimate (`20%`).
 pub fn parse_past(text: &str) -> Option<Past> {
@@ -195,7 +205,7 @@ pub fn cmd_await(ask: &Ask) -> Result<i32> {
         None => c.await_.past,
     };
     let mut kept = Kept::read(&c);
-    let ids = match read::resolve(&kept, &ask.runs, &clock) {
+    let ids = match read::resolve(&kept, ask, &clock) {
         Ok(ids) => ids,
         Err(words) => {
             println!("{words}");
@@ -215,7 +225,7 @@ pub fn cmd_await(ask: &Ask) -> Result<i32> {
 /// Words that cannot be read: said, and 2.
 fn unreadable(flag: &str, text: &str) -> i32 {
     eprintln!(
-        "lt await: {flag} {text:?} is no duration (a number and a unit: 30s, 10 min, 2 h){}",
+        "lt await: {flag} {text:?} is no duration of at most a year (a number and a unit: 30s, 10 min, 2 h){}",
         if flag == "--past" {
             ", nor a share of the estimate (20%)"
         } else {
@@ -244,7 +254,7 @@ impl Wait<'_> {
         let mut every = 2.0_f64;
         let mut next_read = Instant::now() + Duration::from_secs_f64(every);
         loop {
-            let now: Vec<(Known, Now)> = self.states(kept, ids);
+            let now: Vec<(Known, Now)> = states(kept, ids, || Kept::read(self.c));
             if let Some(code) = self.woken(kept, &now, begun) {
                 return code;
             }
@@ -264,27 +274,6 @@ impl Wait<'_> {
                 next_read = Instant::now() + Duration::from_secs_f64(every);
             }
         }
-    }
-
-    /// Each run as it stands. A run found lost (its lt gone, nothing kept of its end) is read
-    /// again a moment later before it is believed: an lt keeps its end just before it exits.
-    fn states(&self, kept: &mut Kept, ids: &[String]) -> Vec<(Known, Now)> {
-        let read = |kept: &Kept| -> Vec<(Known, Now)> {
-            ids.iter()
-                .map(|id| {
-                    let k = kept.known(id);
-                    let n = k.now();
-                    (k, n)
-                })
-                .collect()
-        };
-        let now = read(kept);
-        if now.iter().any(|(_, n)| matches!(n, Now::Lost { .. })) {
-            std::thread::sleep(Duration::from_millis(300));
-            *kept = Kept::read(self.c);
-            return read(kept);
-        }
-        now
     }
 
     /// Whether the wait is over, and if it is, its lines said and its exit.
@@ -397,7 +386,8 @@ impl Wait<'_> {
         }
         now.iter()
             .map(|(_, n)| match n {
-                Now::Ended { exit, .. } => exit.unwrap_or(0),
+                // An exit not kept is never taken for a success.
+                Now::Ended { exit, .. } => exit.unwrap_or(1),
                 Now::Lost { .. } => 1,
                 _ => 0,
             })
@@ -506,6 +496,28 @@ impl Wait<'_> {
         }
         v
     }
+}
+
+/// Each run as it stands. A run found lost (its lt gone, nothing kept of its end) is read
+/// again (`reread`) a moment later before it is believed: an lt keeps its end just before it
+/// exits, which a reading made before then has not seen.
+fn states(kept: &mut Kept, ids: &[String], reread: impl FnOnce() -> Kept) -> Vec<(Known, Now)> {
+    let read = |kept: &Kept| -> Vec<(Known, Now)> {
+        ids.iter()
+            .map(|id| {
+                let k = kept.known(id);
+                let n = k.now();
+                (k, n)
+            })
+            .collect()
+    };
+    let now = read(kept);
+    if now.iter().any(|(_, n)| matches!(n, Now::Lost { .. })) {
+        std::thread::sleep(Duration::from_millis(300));
+        *kept = reread();
+        return read(kept);
+    }
+    now
 }
 
 /// Which of several reasons names the whole wake in `--json`: the one that sets the exit.

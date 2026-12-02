@@ -22,7 +22,9 @@ started through `lt` by any session, shim or project of yours is found the same 
   shows `run ID` beside each run, `lt queue --json` has it as `run`, and the record and the start
   lines keep it as `id`. A run of another checkout of yours is found by its id, never by its kind.
 - **A kind:** the run of that kind going or waiting its turn in this checkout, the latest begun
-  where there are several. A kind with none going or waiting is not found (exit 2), even where
+  where there are several. A name that is both a kind known here and the beginning of a run's
+  id is never guessed at: it is refused (exit 2), naming both, and `--kind K` or `--id I` says
+  which it is. A kind with none going or waiting is not found (exit 2), even where
   one ended lately: the line names that run's id, to await it by id if it is the one meant.
 - **Nothing**, or `--last`: the last run started or queued from this checkout, whatever its
   state. If it has ended, `lt await` wakes at once and says so.
@@ -87,8 +89,10 @@ not found: no run "ci" going or waiting here; its last here, 3cd55dd297c8, ended
 | `2` | not found, a beginning of an id that begins two runs, or words that cannot be read |
 
 `--status` passes the run's own exit through where it ended (`lt await ci --status && deploy`),
-and gives `1` for a run lost. The other rows are as above: a run's own exit of 75 is then not
-told from "still going", which is why it is not the default.
+and gives `1` for a run lost or one whose exit was not kept. The other rows are as above, so a
+run's own exit of 2, 75, 77 or 124 (`make` exits 2) is then not told from `lt await`'s own
+reasons: which is why it is not the default, and why the line and the JSON give the run's exit
+apart.
 
 A run is **lost** where its `lt` is gone, nothing of its end was kept and nothing of its command
 still runs (an `lt` killed outright, a machine stopped). A run whose `lt` was killed while its
@@ -105,4 +109,5 @@ before it exits, so an end is seen within about half a second.
 What it reads: the queue's tickets (a run waiting), the start lines in your state (a run going,
 and its end beside its start), and, for a run of an `lt` that kept no end there, this
 checkout's record ([what is kept](kept.md)). A run of another machine is found only once its
-end is in the record.
+end is in the record. A run of another checkout started by an `lt` before 1.1 keeps no end
+beside its start, and that checkout's record is not read: once it ends it is said lost.
