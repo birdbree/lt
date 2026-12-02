@@ -92,13 +92,13 @@ pub fn on_end(c: &Config, state: &Path, e: &Entry, k: Option<u64>, end: &End) {
             },
         ),
     ];
-    let t = c.clock().map_or(0.0, |clock| clock.epoch());
-    let mut mark = json!({"mark": "hook", "t": t, "attempt": k, "hook": "on_end",
+    let now = c.clock().map_or(0.0, |clock| clock.epoch());
+    let mut mark = json!({"mark": "hook", "t": now, "attempt": k, "hook": "on_end",
         "exit": Value::Null, "stopped": false});
     let argv = match inside_hook() {
-        Some(n) => Err(format!(
+        Some(hooked) => Err(format!(
             "this end was written from inside #{}'s on_end ({ENV_HOOK}), and a hook starts no hook",
-            n.trim_start_matches('#')
+            hooked.trim_start_matches('#')
         )),
         None => crate::queue::on_end::filled(words, &values),
     };
