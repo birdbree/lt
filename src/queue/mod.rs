@@ -37,6 +37,7 @@ mod auto;
 mod auto_tests;
 mod commands;
 mod decide;
+pub mod on_end;
 #[cfg(test)]
 mod props;
 #[cfg(test)]
