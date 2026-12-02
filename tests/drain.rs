@@ -5322,10 +5322,10 @@ fn a_drain_inside_a_timed_run_runs_its_hooks() {
     assert_eq!(calls, ["1"]);
 }
 
-/// A held run started by a drain inside a timed run (`lt run nightly -- lt queue drain`, depth
-/// 1) waits its turn in its class as any drained run does: its starter takes the run's own
-/// variables, depth unset, so the run is no nested run. (A run nested in another never queues;
-/// this one is not nested in the drain's.)
+/// A held run started by a drain inside a timed run (`lt run nightly -- lt queue drain`, at
+/// depth one) waits its turn in its class as any drained run does: its starter takes the run's
+/// own variables, depth unset, so the run is no nested run. A run nested in another never
+/// queues; this one is not nested in the drain's.
 #[test]
 fn a_held_run_started_by_a_drain_inside_a_timed_run_waits_its_turn_in_its_class() {
     let p = project(&format!(
