@@ -261,7 +261,7 @@ fn a_retry_begun_is_not_its_first_attempt_ended() {
     let mut text = std::fs::read_to_string(&path).unwrap();
     text.push_str(&format!(
         "{}\n",
-        serde_json::json!({"event": "running", "t": 1_930_428_620.0, "by": "drain:night",
+        serde_json::json!({"event": "running", "t": 1_930_435_830.0, "by": "drain:night",
             "pid": 999_999, "attempt": 2})
     ));
     std::fs::write(&path, text).unwrap();
