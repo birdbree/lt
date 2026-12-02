@@ -233,14 +233,21 @@ pub(super) fn read_within(mut child: std::process::Child, deadline: Instant) -> 
         let mut s = String::new();
         out.read_to_string(&mut s).ok().map(|_| s)
     });
+    // The deadline is asked before the child is reaped: one that ended past it is not read,
+    // however soon it is seen to have ended.
     loop {
-        match child.try_wait() {
+        let ended = if Instant::now() < deadline {
+            child.try_wait()
+        } else {
+            Err(std::io::ErrorKind::TimedOut.into())
+        };
+        match ended {
             Ok(Some(status)) => {
                 let text = reader.join().ok().flatten()?;
                 return status.success().then(|| text.trim().to_string());
             }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-            _ => {
+            Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+            Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
