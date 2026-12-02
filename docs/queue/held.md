@@ -362,19 +362,27 @@ directory gone or leading outside (left), or a `cancel --running` that stopped i
 starter gone. Not for a run left unrun and still held (past `until`, say): nothing is over for
 its asker. In its arguments `{id}` is the run's number, `{asker}` who asked (empty where none),
 `{exit}` its exit (empty where none: lost, left, or stopped with no starter), `{state}` one of
-`ended`, `stopped`, `lost` and `left`, and `{report}` the path of the report kept with it, if any;
+`ended`, `stopped`, `lost` and `left`, and `{report}` the path of a report kept from an earlier
+attempt, if any (this attempt's is written after it ends, so it is never this one's);
 each is filled anywhere in an argument as text, never split or read again, and `{{` and `}}` are
 a literal brace. Its program is fixed (no placeholder). No argument may begin with `-` from a
 value (an asker given as `-rf`, say), so its program never reads one as an option: an asker may
-not begin with `-`, and where an argument would, the hook is not run, and that is said.
+not begin with `-`, and where an argument would, the hook is not run, and that is said. Never
+put a placeholder inside a shell's string (`["sh", "-c", "notify {asker}"]`): the shell splits
+and reads it, and an asker's words become its code. Give each value as an argument of its own,
+and read it there: `["sh", "-c", "notify \"$1\"", "sh", "{asker}"]`.
 
 It runs in the checkout's root with the environment the held run got and `LINEAR_TIME_DEPTH=1`,
-in a session of its own, its input empty, and is waited for a minute at most, then stopped with
-its process group (TERM, then KILL after `[timer] stop_grace`); so a drain's next run waits for
-it. What it says goes to `hook.log` in the run's directory; its exit is kept on a mark, said
+in a session of its own, its input empty, and is waited for a minute at most. Once it has exited,
+or its minute has passed, its process group is stopped as a run's is (TERM, then KILL after
+`[timer] stop_grace`), and what it left going is said: a hook is no place to start what should
+outlast it; hold a run for that (`lt queue hold`). A drain's next run waits for it. What it says goes to `hook.log` in the run's directory; its exit is kept on a mark, said
 where it failed or was stopped (by the drain, for a run it started), and `show` says it. Nothing
-it does changes the run's state or any exit. A held run started from inside a hook, or from a
-held run's command, runs no hook. It runs a program, so a project's file not allowed sets it
+it does changes the run's state or any exit. A hook is started with `LINEAR_TIME_HOOK` set to its
+run's number, and a held run's end written where that is set (a held run started from inside a
+hook) runs no hook, which its mark and `show` say; a drain inside a timed run (`lt run nightly --
+lt queue drain`) runs its hooks. A starter killed while it waits for its hook leaves the hook
+going with no limit, in its own session, and nothing records its group: stop it by hand. It runs a program, so a project's file not allowed sets it
 for nothing until `lt allow`, and that is said ([trust](../trust.md)); your own applies to every
 checkout's held runs.
 

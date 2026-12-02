@@ -12,13 +12,13 @@
 //! session of its own, its input empty; whoever starts it waits for it at most a minute, then
 //! stops its group as a run is stopped. **Nothing of the run changes by it:** its words go to
 //! `hook.log` in the run's directory, its exit to a mark (`marks.jsonl`, `"mark": "hook"`), and
-//! a failure is said. **No hook from a hook:** one is run at depth 1, and nothing at a depth
-//! above 0 runs one, so a held run started from inside a hook, or from a held run's command,
-//! runs none.
+//! a failure is said. **Its processes end with it:** once its own process has exited, or its
+//! limit has passed, its group is stopped as a run's is, and what it left going is said. **No
+//! hook from a hook:** one is started with `LINEAR_TIME_HOOK` naming its run, and whoever finds
+//! that set runs none, and says so on its mark: a drain inside a timed run runs its hooks.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -38,17 +38,13 @@ pub struct End<'a> {
     pub exit: Option<i64>,
 }
 
-static NESTED: OnceLock<bool> = OnceLock::new();
+/// lt's own variable a hook is started with: the number of the held run it is for.
+pub const ENV_HOOK: &str = "LINEAR_TIME_HOOK";
 
-/// Whether this lt runs inside a timed run or a hook (`LINEAR_TIME_DEPTH` above 0), as it was
-/// started: then it runs no hook. Read once, before a starter takes its run's own variables.
-pub fn nested() -> bool {
-    *NESTED.get_or_init(|| {
-        crate::own_var("LINEAR_TIME_DEPTH")
-            .and_then(|d| d.parse::<u32>().ok())
-            .unwrap_or(0)
-            > 0
-    })
+/// The held run whose hook this lt runs inside, where it does (`LINEAR_TIME_HOOK`): then it runs
+/// no hook of its own.
+fn inside_hook() -> Option<String> {
+    crate::own_var(ENV_HOOK)
 }
 
 /// The file not allowed whose `on_end` waits for `lt allow`, where one does.
@@ -72,9 +68,6 @@ pub fn held_back_words(file: &Path) -> String {
 /// is not nested; its exit kept on a mark, a failure said. Never fails: nothing of the run
 /// changes by it.
 pub fn on_end(c: &Config, state: &Path, e: &Entry, k: Option<u64>, end: &End) {
-    if nested() {
-        return;
-    }
     if let Some(f) = held_back(c) {
         eprintln!("lt: {}", held_back_words(f));
     }
@@ -102,12 +95,20 @@ pub fn on_end(c: &Config, state: &Path, e: &Entry, k: Option<u64>, end: &End) {
     let t = c.clock().map_or(0.0, |clock| clock.epoch());
     let mut mark = json!({"mark": "hook", "t": t, "attempt": k, "hook": "on_end",
         "exit": Value::Null, "stopped": false});
-    match crate::queue::on_end::filled(words, &values) {
+    let argv = match inside_hook() {
+        Some(n) => Err(format!(
+            "this end was written from inside #{}'s on_end ({ENV_HOOK}), and a hook starts no hook",
+            n.trim_start_matches('#')
+        )),
+        None => crate::queue::on_end::filled(words, &values),
+    };
+    match argv {
         Err(why) => mark["error"] = json!(why),
         Ok(argv) => match run(c, state, e, &dir, &argv) {
-            Ok((exit, stopped)) => {
-                mark["exit"] = json!(exit);
-                mark["stopped"] = json!(stopped);
+            Ok(r) => {
+                mark["exit"] = json!(r.exit);
+                mark["stopped"] = json!(r.stopped);
+                mark["left_going"] = json!(r.left_going);
             }
             Err(why) => mark["error"] = json!(why),
         },
@@ -118,15 +119,23 @@ pub fn on_end(c: &Config, state: &Path, e: &Entry, k: Option<u64>, end: &End) {
     }
 }
 
-/// The hook started and waited for: its exit (None where a signal ended it) and whether it was
-/// stopped at its limit.
+/// What came of a hook: its exit (None where it was stopped), whether it was stopped at its
+/// limit, and whether it left processes going, which were stopped.
+struct Ran {
+    exit: Option<i64>,
+    stopped: bool,
+    left_going: bool,
+}
+
+/// The hook started and waited for, and its group stopped once it has exited or its limit has
+/// passed.
 fn run(
     c: &Config,
     state: &Path,
     e: &Entry,
     dir: &Path,
     argv: &[String],
-) -> std::result::Result<(Option<i64>, bool), String> {
+) -> std::result::Result<Ran, String> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     let log = dir.join(LOG);
     let _ = fsutil::cut_to_tail(&log, super::wait::LOG_MAX, super::wait::LOG_MAX / 4);
@@ -155,7 +164,8 @@ fn run(
             None => cmd.env_remove(k),
         };
     }
-    cmd.env("LINEAR_TIME_DEPTH", "1");
+    cmd.env("LINEAR_TIME_DEPTH", "1")
+        .env(ENV_HOOK, e.run.id.to_string());
     // SAFETY: setsid is safe between fork and exec, and touches the child alone.
     unsafe {
         cmd.pre_exec(|| {
@@ -171,28 +181,65 @@ fn run(
     let limit = crate::test_var("LT_TEST_HOOK_LIMIT")
         .and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok()))
         .map_or(LIMIT, Duration::from_secs);
-    let status = |s: std::process::ExitStatus| {
-        Some(i64::from(
-            s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
-        ))
-    };
-    if let Some(s) = wait_for(&mut child, limit) {
-        return Ok((status(s), false));
-    }
-    // Past its limit: its group stopped as a run's is, TERM and then KILL.
-    let group = libc::pid_t::try_from(child.id()).unwrap_or(0);
-    if group > 1 {
-        // SAFETY: killpg signals the hook's own group alone: it leads it (setsid), and is not
-        // yet reaped, so the id is still its.
-        unsafe { libc::killpg(group, libc::SIGTERM) };
-    }
+    let group = i64::from(child.id());
+    let leader = fsutil::process_started(child.id());
     let grace = Duration::from_secs_f64(c.stop_grace.max(0.0));
-    if wait_for(&mut child, grace).is_none() && group > 1 {
-        // SAFETY: as above.
-        unsafe { libc::killpg(group, libc::SIGKILL) };
+    if let Some(s) = wait_for(&mut child, limit) {
+        // Exited, and reaped: whatever of its group is left (provably its: the group's id is
+        // given to no other while it has a member, and a process that took the id since has
+        // another start) is stopped, and said.
+        let left_going = fsutil::group_lives(group, leader);
+        if left_going {
+            stop_group(group, leader, grace);
+        }
+        return Ok(Ran {
+            exit: Some(i64::from(
+                s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
+            )),
+            stopped: false,
+            left_going,
+        });
+    }
+    // Past its limit: its group stopped as a run's is, TERM and then KILL, the leader not yet
+    // reaped, so the id is still the group's.
+    signal(group, libc::SIGTERM);
+    if wait_for(&mut child, grace).is_none() {
+        signal(group, libc::SIGKILL);
     }
     let _ = child.wait();
-    Ok((None, true))
+    stop_group(group, leader, grace);
+    Ok(Ran {
+        exit: None,
+        stopped: true,
+        left_going: false,
+    })
+}
+
+/// A signal to the hook's group.
+fn signal(group: i64, sig: libc::c_int) {
+    if let Ok(g) = libc::pid_t::try_from(group)
+        && g > 1
+    {
+        // SAFETY: killpg signals the hook's own group alone: it was started as its leader in a
+        // session of its own, and the id is still the group's (its leader unreaped, or a member
+        // left, as `group_lives` judged it).
+        unsafe { libc::killpg(g, sig) };
+    }
+}
+
+/// What is left of the hook's group stopped: TERM, then KILL after `grace`, while it lives.
+fn stop_group(group: i64, leader: Option<u64>, grace: Duration) {
+    if !fsutil::group_lives(group, leader) {
+        return;
+    }
+    signal(group, libc::SIGTERM);
+    let deadline = Instant::now() + grace;
+    while fsutil::group_lives(group, leader) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if fsutil::group_lives(group, leader) {
+        signal(group, libc::SIGKILL);
+    }
 }
 
 /// The child's end, waited for `limit` at most.
@@ -219,10 +266,19 @@ fn failure(mark: &Value) -> Option<String> {
             "on_end ran past its limit and was stopped (its words in {LOG})"
         ));
     }
-    mark["exit"]
+    let exit = mark["exit"]
         .as_i64()
         .filter(|x| *x != 0)
-        .map(|x| format!("on_end exited {x} (its words in {LOG})"))
+        .map(|x| format!("on_end exited {x}"));
+    let left = (mark["left_going"] == true)
+        .then(|| "on_end left processes going, which were stopped".to_string());
+    match (exit, left) {
+        (None, None) => None,
+        (a, b) => Some(format!(
+            "{} (its words in {LOG})",
+            a.into_iter().chain(b).collect::<Vec<_>>().join("; ")
+        )),
+    }
 }
 
 /// The latest hook mark of `e` that `of` takes.
@@ -251,10 +307,15 @@ pub fn show_line(state: &Path, e: &Entry) -> Option<String> {
     } else if m["stopped"] == true {
         format!("on_end: stopped past its limit ({LOG})")
     } else {
+        let left = if m["left_going"] == true {
+            "; what it left going was stopped"
+        } else {
+            ""
+        };
         match m["exit"].as_i64() {
-            Some(0) => "on_end: exit 0".to_string(),
-            Some(x) => format!("on_end: exit {x} ({LOG})"),
-            None => format!("on_end: no exit ({LOG})"),
+            Some(0) if left.is_empty() => "on_end: exit 0".to_string(),
+            Some(x) => format!("on_end: exit {x}{left} ({LOG})"),
+            None => format!("on_end: no exit{left} ({LOG})"),
         }
     })
 }
@@ -294,8 +355,10 @@ pub fn doctor(id: &'static str, c: &Config) -> Vec<crate::doctor::Finding> {
     vec![
         crate::doctor::Finding::warn(
             id,
-            format!("[queue.held] on_end's program {program:?} is not found here"),
-            "each held run's end tries to run it, and says it could not be started",
+            format!(
+                "[queue.held] on_end's program {program:?} is not found on this lt's PATH (a held run's hook is looked for on the PATH the run was held with, its shims first)"
+            ),
+            "each held run's end tries to run it, and says where it could not be started",
         )
         .fix("put the program on PATH, or name it by its absolute path"),
     ]

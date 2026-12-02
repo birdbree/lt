@@ -208,9 +208,6 @@ pub(super) fn test_point(point: &str) -> Result<()> {
 
 /// `lt run --held-run N [--held-by drain:W]`: the held run started, by its claim; its exit.
 pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Result<i32> {
-    // Its depth as started (a held run started from a hook, or a run, runs no hook), read
-    // before it takes its run's own variables.
-    super::hook::nested();
     let c = crate::config::load(true)?;
     if c.queue.held_off {
         bail!("runs are not held here: [queue.held] enabled = false, so none is started");
