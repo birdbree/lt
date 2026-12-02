@@ -551,6 +551,7 @@ fn tickets_in(dir: &Path) -> Vec<Ticket> {
 }
 
 /// Which of two runs began later, for the held runs' reader.
+#[cfg(feature = "held")]
 pub(super) fn later_of(a: &Known, b: &Known) -> std::cmp::Ordering {
     later(a, b)
 }
