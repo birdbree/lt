@@ -4519,7 +4519,7 @@ fn unseen_until_acknowledged_and_again_once_a_retry_is_over() {
     let o = at(&p, common::NOW, &["queue", "ack", "1"]);
     assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
     assert!(o.stderr.contains("#1 is held"), "{}", o.stderr);
-    assert!(marks(&p, 1).is_empty());
+    assert_eq!(marks(&p, 1), Vec::<serde_json::Value>::new());
     p.ok(&["queue", "cancel", "2", "--by", "bo"]);
     assert_eq!(unseen(common::NOW), [2], "cancelled by another is news");
     let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
@@ -4549,7 +4549,7 @@ fn unseen_until_acknowledged_and_again_once_a_retry_is_over() {
     assert_eq!(marks(&p, 1).len(), 1, "a second ack writes nothing");
     assert_eq!(unseen(MORNING), [2]);
     p.ok(&["queue", "ack", "2"]);
-    assert!(unseen(MORNING).is_empty());
+    assert_eq!(unseen(MORNING), Vec::<u64>::new());
     let o = at(&p, MORNING, &["queue", "retry", "1"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     assert!(unseen(MORNING).is_empty(), "held again: not over");
@@ -4564,7 +4564,7 @@ fn unseen_until_acknowledged_and_again_once_a_retry_is_over() {
     assert_eq!(v["runs"][0]["attempt"], 2, "{v}");
     assert_eq!(v["runs"][0]["unseen"], true, "{v}");
     p.ok(&["queue", "ack", "1"]);
-    assert!(unseen(NEXT_NIGHT).is_empty());
+    assert_eq!(unseen(NEXT_NIGHT), Vec::<u64>::new());
 }
 
 /// A report is the watcher's account of a run that is over: refused while it is held or going,
@@ -4672,6 +4672,61 @@ fn a_report_is_kept_whole_replaced_whole_and_shown_three_lines_redacted() {
     assert!(show.contains("changed since it was reported"), "{show}");
 }
 
+/// The night `summary` is read of: #1 ended and reported; #2 ended, retried and run again in
+/// the same opening; #3 started and stopped by bo (its lines as its starter and a cancel write
+/// them); #4 held during the night and left past `until`, still held.
+fn a_night_to_sum_up(p: &Project) {
+    hold_for(p, "ana", "one", "true");
+    hold_for(p, "ana", "two", "true");
+    let o = at(p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.write("r.md", "fine\n");
+    let o = at(
+        p,
+        &NIGHT_AT("00:15"),
+        &["queue", "report", "1", "r.md", "--by", "watch"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(p, &NIGHT_AT("00:20"), &["queue", "retry", "2"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(p, &NIGHT_AT("00:30"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(
+        p,
+        &NIGHT_AT("00:35"),
+        &[
+            "queue", "hold", "--for", "three", "--asker", "bo", "ci", "--", "true",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(
+        p,
+        &NIGHT_AT("00:36"),
+        &["queue", "hold", "--for", "four", "ci", "--", "true"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    // #3 started and stopped by bo, as its starter and a cancel write it.
+    let t = |hm: &str| epoch_of(&NIGHT_AT(hm));
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "running", "t": t("00:40"), "by": "drain night", "attempt": 1, "pid": 1, "estimated": 1.0}),
+    );
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "stopped", "t": t("00:45"), "by": "bo", "attempt": 1}),
+    );
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "ended", "t": t("00:45"), "exit": null, "minutes": 5.0, "attempt": 1}),
+    );
+    // Past until, #4 is left for the next opening.
+    let o = at(p, PAST_UNTIL, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}
+
 /// `summary` is one opening's account, from the held runs' own files: each attempt started in
 /// it (a run retried and started again in the same opening twice), with who asked, for what,
 /// its times against its estimate, its exit or who stopped it, and whether it was reported;
@@ -4680,55 +4735,8 @@ fn a_report_is_kept_whole_replaced_whole_and_shown_three_lines_redacted() {
 #[test]
 fn summary_gives_one_openings_account() {
     let p = project(NIGHT);
-    hold_for(&p, "ana", "one", "true");
-    hold_for(&p, "ana", "two", "true");
-    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    p.write("r.md", "fine\n");
-    let o = at(
-        &p,
-        &NIGHT_AT("00:15"),
-        &["queue", "report", "1", "r.md", "--by", "watch"],
-    );
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    let o = at(&p, &NIGHT_AT("00:20"), &["queue", "retry", "2"]);
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    let o = at(&p, &NIGHT_AT("00:30"), &["queue", "drain"]);
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    let o = at(
-        &p,
-        &NIGHT_AT("00:35"),
-        &[
-            "queue", "hold", "--for", "three", "--asker", "bo", "ci", "--", "true",
-        ],
-    );
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    let o = at(
-        &p,
-        &NIGHT_AT("00:36"),
-        &["queue", "hold", "--for", "four", "ci", "--", "true"],
-    );
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
-    // #3 started and stopped by bo, as its starter and a cancel write it.
+    a_night_to_sum_up(&p);
     let t = |hm: &str| epoch_of(&NIGHT_AT(hm));
-    append_event(
-        &p,
-        3,
-        &serde_json::json!({"event": "running", "t": t("00:40"), "by": "drain night", "attempt": 1, "pid": 1, "estimated": 1.0}),
-    );
-    append_event(
-        &p,
-        3,
-        &serde_json::json!({"event": "stopped", "t": t("00:45"), "by": "bo", "attempt": 1}),
-    );
-    append_event(
-        &p,
-        3,
-        &serde_json::json!({"event": "ended", "t": t("00:45"), "exit": null, "minutes": 5.0, "attempt": 1}),
-    );
-    // Past until, #4 is left for the next opening.
-    let o = at(&p, PAST_UNTIL, &["queue", "drain"]);
-    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
     let v = json_at(&p, MORNING, &["queue", "summary"], &[]);
     assert_eq!(v["window"], "night", "{v}");
     assert_eq!(v["open"].as_f64(), Some(t("00:05")), "{v}");
