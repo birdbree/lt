@@ -848,6 +848,7 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<D
 /// exited, said; whether it failed. A run another starter claimed meanwhile was not started
 /// here, and is no failure; one that left the queue unrun is held for the next opening.
 fn said_after(
+    c: &Config,
     state: &Path,
     id: u64,
     child: u32,
@@ -991,7 +992,7 @@ fn run_window(
                     use std::os::unix::process::ExitStatusExt;
                     128 + st.signal().unwrap_or(0)
                 });
-                failed |= said_after(state, e.run.id, child.id(), code, began.elapsed(), clock)?;
+                failed |= said_after(c, state, e.run.id, child.id(), code, began.elapsed(), clock)?;
             } else {
                 i += 1;
             }
