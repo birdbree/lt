@@ -5227,7 +5227,7 @@ fn a_hook_that_fails_or_runs_past_its_limit_changes_nothing() {
     let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
     assert!(show.contains("on_end: exit 3 (hook.log)"), "{show}");
 
-    let p = hooked_project(r#""{id}""#, "echo begun >> hooked-slow; sleep 30 & wait");
+    let p = hooked_project(r#""{id}""#, "sleep 30 & echo $! > bgpid; wait");
     hold(&p, "a", "true");
     let began = Instant::now();
     let o = at_with(
@@ -5255,9 +5255,66 @@ fn a_hook_that_fails_or_runs_past_its_limit_changes_nothing() {
     );
     let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
     assert!(show.contains("on_end: stopped"), "{show}");
+    // Its group with it: the child it started is gone too, not its shell alone.
+    let child = std::fs::read_to_string(p.path().join("bgpid")).unwrap();
+    until("the hook's child gone", || !alive(&p, &child));
 }
 
-/// No hook from a hook: a held run started from inside one (at depth 1) runs, and runs none.
+/// A hook that exits within its limit, leaving a process going in its session: that process is
+/// stopped with its group, and that is said (the drain, the mark, `show`).
+#[test]
+fn what_a_hook_leaves_going_is_stopped_and_said() {
+    let p = hooked_project(
+        r#""{id}""#,
+        "sleep 120 >/dev/null 2>&1 & echo $! > bgpid; exit 0",
+    );
+    hold(&p, "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let child = std::fs::read_to_string(p.path().join("bgpid")).unwrap();
+    let gone = Instant::now() + Duration::from_secs(5);
+    while alive(&p, &child) && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = alive(&p, &child);
+    if left {
+        let _ = p.program("kill").args(["-9", child.trim()]).status();
+    }
+    assert!(!left, "the hook's child lives on after it");
+    assert!(
+        o.stderr.contains("on_end left processes going"),
+        "{}",
+        o.stderr
+    );
+    let m = hook_marks(&p, 1);
+    assert_eq!(m[0]["left_going"], true, "{m:?}");
+    assert_eq!(m[0]["exit"], 0, "{m:?}");
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(
+        show.contains("on_end: exit 0; what it left going was stopped"),
+        "{show}"
+    );
+}
+
+/// A drain inside a timed run (`lt run nightly -- lt queue drain`, depth 1) runs its runs'
+/// hooks: only a hook's own variable keeps one from running.
+#[test]
+fn a_drain_inside_a_timed_run_runs_its_hooks() {
+    let p = hooked_project(r#""{id}""#, HOOK);
+    hold(&p, "a", "true");
+    let o = at_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LINEAR_TIME_DEPTH", "1")],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let calls: Vec<String> = hook_calls(&p).into_iter().map(|c| c[0].clone()).collect();
+    assert_eq!(calls, ["1"]);
+}
+
+/// No hook from a hook: a held run started from inside one runs, and runs none (by the hook's own
+/// variable), which its mark and `show` say.
 #[test]
 fn no_hook_runs_for_a_run_started_from_a_hook() {
     let script = format!(
@@ -5275,6 +5332,13 @@ fn no_hook_runs_for_a_run_started_from_a_hook() {
         json_at(&p, MORNING, &["queue", "show", "2"], &[])["state"],
         "ended"
     );
+    // Never silent: #2's mark and `show` say why its hook did not run.
+    let m = hook_marks(&p, 2);
+    assert_eq!(m.len(), 1, "{m:?}");
+    let why = m[0]["error"].as_str().unwrap_or_default();
+    assert!(why.contains("#1's on_end"), "{m:?}");
+    let show = at(&p, MORNING, &["queue", "show", "2"]).stdout;
+    assert!(show.contains("on_end: not run"), "{show}");
 }
 
 /// An asker may not begin with `-` (refused where given); and whatever was kept, no argument of
