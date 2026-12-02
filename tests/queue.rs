@@ -183,6 +183,38 @@ fn waiting(p: &Project, queue: Option<&str>) -> usize {
     tickets(p, queue).iter().filter(|t| !t.running()).count()
 }
 
+/// A run asked to queue (`--queue`) inside another timed run does not wait its turn (it could
+/// wait on the run it is inside), and says so on standard error once, the first time inside
+/// that run; a nested run that asked for no queue is silent, as is a run that waits at depth 0.
+/// A second outer run says it again.
+#[test]
+fn a_nested_queued_run_says_once_that_it_does_not_wait() {
+    let p = allowed("");
+    let lt = env!("CARGO_BIN_EXE_lt");
+    let line = format!(
+        "{lt} run --queue ci -- true; {lt} run --queue lint -- true; {lt} run other -- true"
+    );
+    for _ in 0..2 {
+        let o = p.run(&["run", "outer", "--", "sh", "-c", &line], None);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert_eq!(
+            o.stderr.matches("does not wait its turn").count(),
+            1,
+            "{}",
+            o.stderr
+        );
+        assert!(
+            o.stderr
+                .contains("lt: ci does not wait its turn: it is inside another timed run"),
+            "{}",
+            o.stderr
+        );
+    }
+    let o = p.run(&["run", "--queue", "ci", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!o.stderr.contains("does not wait its turn"), "{}", o.stderr);
+}
+
 #[test]
 fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
     let p = allowed("");

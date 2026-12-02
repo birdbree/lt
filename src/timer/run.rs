@@ -59,6 +59,12 @@ impl Timer {
         #[cfg(feature = "held")]
         let asked = (kind, note);
         let ask = std::mem::take(&mut self.queue_ask);
+        // Asked to wait its turn (a flag, or its shim's key) where it never does: inside a run.
+        let queue_asked = depth > 0
+            && ask
+                .sel
+                .as_ref()
+                .is_some_and(|s| *s != crate::queue::Sel::Off);
         let Plan {
             shown,
             sig,
@@ -119,6 +125,14 @@ impl Timer {
             )
         {
             return code;
+        }
+        if queue_asked && speaks && nested_not_yet_said(&self.config) {
+            speak(
+                false,
+                &format!(
+                    "lt: {label} does not wait its turn: it is inside another timed run, and a run inside one never queues (it could wait on the run it is inside); it runs now, timed and kept (said once inside that run)"
+                ),
+            );
         }
         if waiting.is_some()
             && speaks
@@ -423,6 +437,31 @@ fn foreground() -> bool {
 
 /// The mark in the checkout's state of what was last said at a run of classes held back.
 const CLASSES_SAID: &str = "classes-said";
+
+/// Where the run whose nested runs were last told they do not queue is kept: its process group
+/// and when that group's leader started.
+const NESTED_SAID: &str = "nested-said";
+
+/// Whether a nested run asked to queue is the first inside its outer run to say it does not:
+/// the outer run is known by the process group its command was given (lt gives it one of its own
+/// off a terminal; at a terminal's foreground it is the job's), with when its leader started, so
+/// a group number used again is another run. Kept in the checkout's state; a race may say it
+/// twice, never not at all.
+fn nested_not_yet_said(c: &crate::config::Config) -> bool {
+    // SAFETY: getpgrp only reads this process's group.
+    let group = unsafe { libc::getpgrp() };
+    let started = u32::try_from(group)
+        .ok()
+        .and_then(fsutil::process_started)
+        .map_or_else(String::new, |t| t.to_string());
+    let key = format!("{group}:{started}");
+    let at = c.state_dir.join(NESTED_SAID);
+    if std::fs::read_to_string(&at).is_ok_and(|s| s.trim() == key) {
+        return false;
+    }
+    let _ = fsutil::write_by_rename(&at, key.as_bytes());
+    true
+}
 
 /// Whether the classes held back now (their files, by path and content) are not yet said at a
 /// run; marked said if so. Said once a file and content, as a moved checkout is: a person who
