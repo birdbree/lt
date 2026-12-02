@@ -47,6 +47,8 @@ pub struct Ask {
     /// Names taken as kinds alone (`--kind`), and as ids alone (`--id`).
     pub kinds: Vec<String>,
     pub ids: Vec<String>,
+    /// A window of held runs, waited on in place of a run (`--window`).
+    pub window: Option<String>,
     pub until: AwaitUntil,
     pub max: Option<String>,
     pub past: Option<String>,
