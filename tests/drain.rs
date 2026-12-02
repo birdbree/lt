@@ -5322,6 +5322,31 @@ fn a_drain_inside_a_timed_run_runs_its_hooks() {
     assert_eq!(calls, ["1"]);
 }
 
+/// A held run started by a drain inside a timed run (`lt run nightly -- lt queue drain`, depth
+/// 1) waits its turn in its class as any drained run does: its starter takes the run's own
+/// variables, depth unset, so the run is no nested run. (A run nested in another never queues;
+/// this one is not nested in the drain's.)
+#[test]
+fn a_held_run_started_by_a_drain_inside_a_timed_run_waits_its_turn_in_its_class() {
+    let p = project(&format!(
+        "{NIGHT}[queue]\nenabled = true\n[queue.classes.heavy]\nkinds = [\"ci\"]\nat_once = 1\n"
+    ));
+    hold(&p, "a", "true");
+    let o = at_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LINEAR_TIME_DEPTH", "1")],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let starts = p.lines("starts");
+    let one = starts
+        .iter()
+        .find(|l| l["held"] == 1 && l["event"] != "left")
+        .unwrap_or_else(|| panic!("no start of #1: {starts:?}"));
+    assert_eq!(one["class"], "heavy", "{one}");
+}
+
 /// No hook from a hook: a held run started from inside one runs, and runs none (by the hook's own
 /// variable), which its mark and `show` say.
 #[test]
