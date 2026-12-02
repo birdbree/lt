@@ -109,6 +109,11 @@ pub fn on_end(c: &Config, state: &Path, e: &Entry, k: Option<u64>, end: &End) {
                 mark["exit"] = json!(r.exit);
                 mark["stopped"] = json!(r.stopped);
                 mark["left_going"] = json!(r.left_going);
+                if r.unjudged {
+                    mark["group"] = json!(
+                        "its leader's start could not be read: its group was not judged, and nothing was signalled after it ended"
+                    );
+                }
             }
             Err(why) => mark["error"] = json!(why),
         },
@@ -125,6 +130,9 @@ struct Ran {
     exit: Option<i64>,
     stopped: bool,
     left_going: bool,
+    /// Its leader's start could not be read (it ended first), so its group, once the leader was
+    /// reaped, was not taken for its, and nothing was signalled.
+    unjudged: bool,
 }
 
 /// The hook started and waited for, and its group stopped once it has exited or its limit has
@@ -188,7 +196,7 @@ fn run(
         // Exited, and reaped: whatever of its group is left (provably its: the group's id is
         // given to no other while it has a member, and a process that took the id since has
         // another start) is stopped, and said.
-        let left_going = fsutil::group_lives(group, leader);
+        let left_going = leader.is_some() && fsutil::group_lives(group, leader);
         if left_going {
             stop_group(group, leader, grace);
         }
@@ -198,6 +206,7 @@ fn run(
             )),
             stopped: false,
             left_going,
+            unjudged: leader.is_none(),
         });
     }
     // Past its limit: its group stopped as a run's is, TERM and then KILL, the leader not yet
@@ -207,11 +216,14 @@ fn run(
         signal(group, libc::SIGKILL);
     }
     let _ = child.wait();
-    stop_group(group, leader, grace);
+    if leader.is_some() {
+        stop_group(group, leader, grace);
+    }
     Ok(Ran {
         exit: None,
         stopped: true,
         left_going: false,
+        unjudged: leader.is_none(),
     })
 }
 
