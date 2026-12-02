@@ -4977,7 +4977,7 @@ const HOOK: &str = "{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; echo \"de
 /// arguments (TOML strings, after the program), allowed, with five runs of `ci` in its record.
 fn hooked_project(args: &str, script: &str) -> Project {
     let p = Project::new(None);
-    let bin = common::programs(p.path(), &[("hook", script)]);
+    let bin = common::programs(&p.path(), &[("hook", script)]);
     p.write(
         "linear-time.toml",
         &format!(
@@ -5144,7 +5144,7 @@ fn on_end_is_not_run_for_a_left_that_keeps_it_held_and_is_for_one_left_for_good(
 #[test]
 fn on_end_from_a_projects_file_waits_for_allow_and_the_users_own_applies() {
     let p = Project::new(None);
-    let hook = common::programs(p.path(), &[("hook", HOOK)]).join("hook");
+    let hook = common::programs(&p.path(), &[("hook", HOOK)]).join("hook");
     p.write(
         "linear-time.toml",
         &format!(
