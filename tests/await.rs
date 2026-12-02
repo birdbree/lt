@@ -86,6 +86,12 @@ fn kill_group(g: i64) {
 /// `lt ARGS` started in `p`, and the run it begins once its start line is kept: the latest start
 /// of `kind` there.
 fn start(p: &Project, kind: &str, args: &[&str]) -> Going {
+    start_in(p, &p.state_dir(), kind, args)
+}
+
+/// As `start`, its start lines read from the checkout's state `state`.
+fn start_in(p: &Project, state: &Path, kind: &str, args: &[&str]) -> Going {
+    let starts_of = |_: &Project, kind: &str| starts_in(state, kind);
     let before = starts_of(p, kind).len();
     let child = p
         .command(args)
@@ -103,8 +109,28 @@ fn start(p: &Project, kind: &str, args: &[&str]) -> Going {
 }
 
 fn starts_of(p: &Project, kind: &str) -> Vec<serde_json::Value> {
-    p.lines("starts")
-        .into_iter()
+    starts_in(&p.state_dir(), kind)
+}
+
+/// The start lines of `kind` in a checkout's state.
+fn starts_in(state: &Path, kind: &str) -> Vec<serde_json::Value> {
+    let Ok(rd) = std::fs::read_dir(state.join("runs")) else {
+        return vec![];
+    };
+    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    paths
+        .iter()
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("starts-"))
+        })
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .flat_map(|t| {
+            t.lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .collect::<Vec<_>>()
+        })
         .filter(|l| l["event"] == "start" && l["kind"] == kind)
         .collect()
 }
@@ -276,7 +302,7 @@ fn nothing_named_is_the_last_run_started_here() {
     assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
     assert!(out.stdout.starts_with("not found"), "{}", out.stdout);
     p.ok(&["run", "a", "--", "true"]);
-    p.ok(&["run", "b", "--", "sh", "-c", "exit 5"]);
+    p.run(&["run", "b", "--", "sh", "-c", "exit 5"], None);
     let id = starts_of(&p, "b")[0]["id"].as_str().unwrap().to_string();
     for args in [vec![], vec!["--last"]] {
         let (out, _) = awaited(&p, &args);
@@ -311,7 +337,9 @@ fn another_checkouts_run_is_found_by_id_alone() {
     let a = project("");
     let mut b = Project::new_in(&a.path(), Some("[time]\nzone = \"UTC\"\n"));
     b.env = a.env.clone();
-    let r = start(&b, "k", &["run", "k", "--", "sleep", "3"]);
+    // B's state is under A's directories, as the user's one state holds every checkout's.
+    let state = linear_time::state::project_dir_in(&a.path().join(".user-state"), &b.path());
+    let r = start_in(&b, &state, "k", &["run", "k", "--", "sleep", "3"]);
     let (out, _) = awaited(&a, &["k"]);
     assert_eq!(out.code, 2, "by kind: {}{}", out.stdout, out.stderr);
     let (out, _) = awaited(&a, &["--until", "ended", &r.id[..6]]);
@@ -583,7 +611,10 @@ fn a_runs_id_is_said_by_lt_run_and_lt_queue() {
 #[test]
 fn a_runs_end_is_kept_beside_its_start() {
     let p = project("");
-    p.ok(&["run", "k", "--", "sh", "-c", "exit 4"]);
+    assert_eq!(
+        p.run(&["run", "k", "--", "sh", "-c", "exit 4"], None).code,
+        4
+    );
     let id = starts_of(&p, "k")[0]["id"].as_str().unwrap().to_string();
     let end = p
         .lines("starts")
