@@ -510,7 +510,7 @@ fn opening_on(
 
 /// `lt queue summary`: one opening's account.
 pub fn cmd_summary(c: &Config, window: Option<&str>, on: Option<&str>, json: bool) -> Result<()> {
-    let w = super::commands::window(c, window)?;
+    let w = super::commands::window_named(c, window)?;
     let clock = c.clock()?;
     let now = clock.epoch();
     let o = match on {
@@ -646,8 +646,8 @@ fn summary_lines(
     let at = |v: &Value| v.as_f64().map(|t| clock.show(t, None));
     println!(
         "the window {window}, opened {}, started nothing after {}",
-        clock.show(o.open, None),
-        clock.show(o.until, None)
+        clock.show(o.open, Some(crate::clock::Form::Datetime)),
+        clock.show(o.until, Some(crate::clock::Form::Datetime))
     );
     if runs.is_empty() {
         println!("  no run started in it");

@@ -17,6 +17,12 @@ pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
     if c.queue.held_off {
         bail!("runs are not held here: [queue.held] enabled = false");
     }
+    window_named(c, asked)
+}
+
+/// The window named, else the one there is, whether or not runs are held here (what reads what
+/// was held, as `summary` does).
+pub(super) fn window_named<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
     let ws = &c.queue.windows;
     match asked {
         Some(n) => ws.get(n).ok_or_else(|| {
