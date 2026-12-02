@@ -215,6 +215,43 @@ fn a_nested_queued_run_says_once_that_it_does_not_wait() {
     assert!(!o.stderr.contains("does not wait its turn"), "{}", o.stderr);
 }
 
+/// Two outer runs going at once in one checkout, their nested queued runs taking turns (A, B,
+/// A, B): each outer run is told once, so the line is said twice in all, not at each turn.
+#[test]
+fn two_outer_runs_at_once_are_each_told_once() {
+    let p = allowed("");
+    let lt = env!("CARGO_BIN_EXE_lt");
+    let script = |me: &str| {
+        format!(
+            "{lt} run --queue ci -- true; touch {me}1; i=0; while [ ! -e go-{me} ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done; {lt} run --queue ci -- true"
+        )
+    };
+    let spawn = |me: &str| {
+        p.command(&["run", "outer", "--", "sh", "-c", &script(me)])
+            .current_dir(p.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let a = spawn("a");
+    until("a's first", || p.path().join("a1").exists());
+    let b = spawn("b");
+    until("b's first", || p.path().join("b1").exists());
+    std::fs::write(p.path().join("go-a"), "").unwrap();
+    let a = a.wait_with_output().unwrap();
+    std::fs::write(p.path().join("go-b"), "").unwrap();
+    let b = b.wait_with_output().unwrap();
+    let (ea, eb) = (
+        String::from_utf8_lossy(&a.stderr).into_owned(),
+        String::from_utf8_lossy(&b.stderr).into_owned(),
+    );
+    assert!(a.status.success() && b.status.success(), "{ea}\n{eb}");
+    assert_eq!(ea.matches("does not wait its turn").count(), 1, "{ea}");
+    assert_eq!(eb.matches("does not wait its turn").count(), 1, "{eb}");
+}
+
 #[test]
 fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
     let p = allowed("");
