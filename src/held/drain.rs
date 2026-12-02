@@ -992,7 +992,15 @@ fn run_window(
                     use std::os::unix::process::ExitStatusExt;
                     128 + st.signal().unwrap_or(0)
                 });
-                failed |= said_after(c, state, e.run.id, child.id(), code, began.elapsed(), clock)?;
+                failed |= said_after(
+                    conf,
+                    state,
+                    e.run.id,
+                    child.id(),
+                    code,
+                    began.elapsed(),
+                    clock,
+                )?;
             } else {
                 i += 1;
             }
