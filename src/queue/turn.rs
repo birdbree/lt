@@ -610,6 +610,12 @@ impl Said {
         if self.shape.as_deref() == Some(shape.as_str()) && !moved && !every {
             return;
         }
+        // Its first line names its run, so a caller can await it by id.
+        if self.shape.is_none()
+            && let (Some(first), Some(run)) = (lines.first_mut(), &me.run)
+        {
+            first.push_str(&format!(" (run {run})"));
+        }
         for l in lines {
             eprintln!("{l}");
         }
