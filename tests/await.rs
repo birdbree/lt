@@ -44,11 +44,11 @@ fn set_clock(p: &Project, at: &str) {
     std::fs::rename(p.path().join("clock.new"), p.path().join("clock")).unwrap();
 }
 
-/// Waits for `what`, at most twenty seconds.
+/// Waits for `what`, at most a minute (a debug lt on a loaded machine is slow to start).
 fn until(what: &str, mut done: impl FnMut() -> bool) {
     let t = Instant::now();
     while !done() {
-        assert!(t.elapsed() < Duration::from_secs(20), "never: {what}");
+        assert!(t.elapsed() < Duration::from_secs(60), "never: {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
