@@ -141,6 +141,19 @@ keeps are what a version number promises.
   file), or put the classes in your own file (`~/.config/linear-time/config.toml`). A class's
   keys are checked in each file as it is read, held back or not, so a file with a broken class
   is refused before it is allowed.
+- **Every key is checked as its file is read, and `lt allow` accepts no file a later command
+  refuses.** A value's shape (a word of its set, a number in its range, a duration, size, time
+  of day or pattern, a name's or a path's form) is checked in each file wherever it is read,
+  whether or not the key waits for `lt allow`; and `lt allow` reads the configuration as allowing
+  would leave it, refusing (`not allowed: ...`, nothing allowed) where any command would then
+  refuse it, a name one key gives another included. 1.0 judged some values only once they
+  applied, so a file 1.0 ran with is now refused at once where it holds one of these, malformed:
+  a key held back from a file not yet allowed (a tracker's `repo`, `kind`, `mark` or `refuse`,
+  `retry.factor` below 1, a `[timer.log.redact]` pattern, `[timer.model] share`), or any key of
+  a tracker whose `repo` or `dir` is held back; a key under `[issues.requests]` or
+  `[issues.archive]` with no tracker set; a shim's `max_wait` (1.0 said it only when that shim
+  was called). Each would have been refused the day it applied. `lt allow` no longer allows a
+  shims file that does not read.
 
 ### Fixed
 

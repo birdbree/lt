@@ -102,6 +102,14 @@ read: runs the project commits to its record later, after you allowed it, can mo
 into a class that defers by expected length (`when`), and nothing asks you again
 ([deferred by its class](queue/held.md#deferred-by-its-class)).
 
+**What is held back is still read.** A key's shape is no matter of trust: every key of a file
+is checked as the file is read, held back or not, so a malformed value is refused by every
+command at once, naming its file and key, never first on the day the file is allowed. And `lt
+allow` reads the configuration as allowing would leave it before it asks: where any command
+would then refuse it (a value malformed, a class's `defer` naming no window, `[issues] default`
+naming no tracker, a shims file that does not read), it says why, beginning `not allowed:`, and
+allows nothing. So no file `lt allow` accepts is refused by the next command.
+
 "Outside the project" is asked of the file
 system, links followed: a data directory or a files tracker's `dir` that is a link leading
 out of the project waits for `lt allow` like any other. Until then those are held back, and
