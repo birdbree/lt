@@ -475,9 +475,10 @@ its `running` line; a run started by an earlier lt has none, and `mine` says so.
 
 In your own state for the checkout, never in the project ([what lt keeps](../kept.md)):
 `held/N/run.json`, what the run is, written once; `held/N/events.jsonl`, one line each time
-its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, the claims of
-starts that did not reach the command; `held/N/log`, its output as a drain kept it;
-its report and its marks, `report.md` and `marks.jsonl` in its directory; and
+its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, each attempt's claim,
+set aside once that attempt is over; `held/N/log`, its output as a drain kept it;
+its notes, its report and its marks, `notes.md`, `report.md` and `marks.jsonl` in its
+directory, and what its hook and its keeper said, `hook.log` and `keeper.log`; and
 `held/config.json`, the configuration they were held under. A held run of
 another checkout, or of another clone of the same repository, is never seen.
 
