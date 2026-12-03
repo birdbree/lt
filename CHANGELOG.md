@@ -33,10 +33,12 @@ keeps are what a version number promises.
   `class`, `class_why`), and warns of a run in `default`; `lt queue mine` shows a report's first
   lines of text, not its headings (`report.lines` the same); `lt queue summary` lists what was
   taken out as it waited (`taken_out` in `--json`); `lt await '#N'` answers `stopped: #N …` at
-  once for a run stopped before its command; a nested `lt run --queue` writes one line on
-  standard error.
+  once for a run stopped before its command; a nested `lt run --queue`, or a nested queueing
+  shim whose `say` is not `none`, writes one line on standard error.
 - **`lt queue cancel N` on a run being started** cancels it (exit 0) where 1.1.0 refused it;
-  it exits 1 where an earlier lt's starter started the command first.
+  it exits 1 where an earlier lt's starter started the command first. `lt queue cancel N
+  --running` exits 0 where 1.1.0 exited 1 ("may still be running") because the group's only
+  process left was its exited, unreaped leader.
 - Kept files: a held run's claim gains `version` and `log_from`; its `running` history line
   keeps `estimated` and `borrowing`; the checkout's state gains `nested-said`. lt 1.1.0 reads
   each as before.
