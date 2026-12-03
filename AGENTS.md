@@ -46,10 +46,11 @@ template), `lt stamp --known` fills lt's own and leaves the rest.
 **Before you say how long something will take, ask.** `lt estimate K` (or `lt estimate --
 CMD ARGS...` for a command by its words). Quote its answer, its range and the number of runs
 it came from; if it has no runs to go by, say that rather than guess. An estimate marked
-`borrowed:` (`borrowed: from 40 similar calls (`cargo`), none of `nightly`'s own`) does not
+`borrowed:` (``borrowed: from 40 similar calls (`cargo`), none of `nightly`'s own``) does not
 rest on runs of what you asked: say it is borrowed when you quote it, since a new kind of run
-can take far longer than those it borrows from. `lt estimate K --explain` says how the answer
-was made and which runs it rests on.
+can take far longer than those it borrows from. `lt estimate K --explain -- CMD ARGS...` says
+how the answer was made and which runs it rests on (a kind with no runs of its own borrows
+through its command, so name the command: `lt estimate K --explain` alone finds nothing).
 
 Run long commands through `lt run K -- CMD ARGS...` (or the shims, where they are on `PATH`)
 so the next estimate learns from them. The shims for this project are in a directory of the
@@ -58,15 +59,29 @@ person's, not in the project: `lt shims env` prints the line that puts them on `
 project on `PATH`. When you start a long run, say when it should end (`{{ends K}}`); when it
 is going, `{{due K}}`.
 
+**What you write into the record is shared.** The record of runs is kept in the project
+(`.linear-time/runs/`) and is meant to be committed: it keeps each command's words (a password
+or token that a pattern knows is replaced by `<secret>`; anything else is kept as typed), each
+`--note`, and what a held run is for (`--for`). Write there nothing that should not be public. A
+run held for later keeps its command whole, as given, so pass it no secret.
+
 ## Runs that wait their turn
 
 **Let long runs wait their turn.** Several agents may share this machine. Start what is
-heavy through `lt run K --queue -- CMD` (or a shim that queues), and read `lt queue` to see
-what is running and waiting. If a run waits, the lines it prints say behind what and until
-about when: wait, or do something else meanwhile. Never use `--no-queue`, or a group you were
-not given, unless the person tells you to. A run inside another timed run (`lt run K --
-script` whose script calls `lt run --queue`, or a queueing shim) never waits its turn, since it
-could wait on the run it is inside: it runs at once, and says so once on standard error.
+heavy through `lt run K --queue -- CMD` (`--queue=CLASS` for a class by name: always with `=`),
+or a shim that queues, and read `lt queue` to see what is running and waiting. If a run waits,
+the lines it prints say behind what and until about when: wait, or do something else meanwhile.
+Never use `--no-queue`, or a group you were not given, unless the person tells you to.
+
+A run waits at most `[queue] max_wait` (2 h unless set) and then **runs anyway**. `--max-wait
+"10 min" --then fail` makes it give up instead, not run, with exit 75 (write a duration with its
+space: `"10 min"`, `"30 s"`). Where your own commands time out sooner than a wait may last,
+start the run in the background and `lt await` it.
+
+A run inside another timed run (`lt run K -- script` whose script calls `lt run --queue`, or a
+queueing shim) never waits its turn, since it could wait on the run it is inside: it runs at
+once. `lt run --queue` says so once on standard error; a shim says it only where its `say` is
+not `none` (its default), so silence there does not mean it waited.
 
 To take your own waiting runs out, `lt queue leave --group "$LINEAR_TIME_GROUP"` where that
 group is yours alone, or `--pid N` with the number `lt queue` shows: each of your commands runs
@@ -75,9 +90,12 @@ in a shell of its own, so the default (the same shell's) does not reach them.
 **A class may hold a run for later in place of running it.** Where the project's queue says a
 class of runs goes only inside a window (`defer`), `lt run` (or a shim) started outside it does
 not run the command: it holds it for the window as #N, says so in one line, and exits 77. That
-is neither success nor "try again": the run will start in the window by itself. Report it as
-held, with its number. `lt run --now` runs it at once: use it only when the person says so.
-`--for TEXT` says what such a run is for.
+is neither success nor "try again": the window's drain will start it, if something drains
+that window. `lt doctor --only held.windows` warns `nothing drains them by itself` where
+nothing does (no waiter installed and going); then tell the person, since the run will not
+start until a drain does, and do not wait on it. Report it as held, with its number. `lt run
+--now` runs it at once: use it only when the person says so. `--for TEXT` says what such a run
+is for.
 
 **What nothing waits on** (a check after a merge) can go with `--background`, so it yields to
 the rest; ask its estimate with `lt estimate K --background`.
@@ -95,7 +113,9 @@ the run's estimated end, or as soon as it ends, and says why in one line:
 - `--until ended` wakes only at its end, `--until started` when it starts; `--max DUR` bounds
   the wait (4 h unless set); `--window W`, in place of a run, waits on a window's runs.
 - Its exit: `0` it ended (its own exit is in the line), was stopped, or was lost (its `lt`
-  died); `75` still going past its estimate (wait again, or look); `77` it will not run (taken
+  died); `75` still going past its estimate (asked again, `lt await` answers 75 at once, so
+  never loop on it: wait on with `--until ended`, which sleeps to its end, or `--past "10 min"`,
+  which wakes that long past the estimate; or look with `lt queue`); `77` it will not run (taken
   out of the queue, given up waiting, deferred to a window, or, held, cancelled or left for
   good; with `--window`, the opening closed with runs still held); `124` `--max` passed; `2` not
   found, or words it cannot read. `--status` gives the run's own exit instead where it ended (1
@@ -105,7 +125,9 @@ the run's estimated end, or as soon as it ends, and says why in one line:
 
 Some runs nothing waits on now: a full suite before a release, a benchmark that wants the
 machine to itself. Where the project sets windows (`lt queue held` lists them), hold such a
-run for one instead of running it now, and say what it is for:
+run for one instead of running it now, and say what it is for. It starts only when the
+window's drain starts it: where `lt doctor --only held.windows` warns `nothing drains them by
+itself`, tell the person before you count on it.
 
 ```sh
 lt queue hold --for "main's full suite before the release" ci -- cargo test --workspace
@@ -116,7 +138,9 @@ start and end. Read the warnings under the plan, and tell the person of each: a 
 estimate (the times after it are a floor), a borrowed estimate, a run that would start after
 the window's `until` (left for the next opening) or end after its `end_by`, a run that would
 wait in the class `default` while others are set. `--window NAME` where more than one is set;
-`--notes FILE` keeps a document with it for whoever starts it; `--asker NAME` where
+`--notes FILE` keeps a document with it for whoever starts it (`lt queue notes N` prints it;
+where the project asks for notes, `lt queue notes --template` prints the form to fill);
+`--asker NAME` where
 `LINEAR_TIME_ASKER` is not set (`lt queue mine` needs the one or the other too).
 
 To say when it should start and end, write `{{queue start #N}}` and `{{queue end #N}}`. To
@@ -133,7 +157,7 @@ Then:
 - `lt queue report N FILE`: when you watched a run through, keep your account of it (a text
   file, replaced whole by a later one). `lt queue ack N`: mark a run you have read.
 - `lt queue cancel N`: take a run out before its command starts (held, or being started); it
-  will not run. One whose command has started is refused, naming `lt queue cancel N
+  will not run. One whose command has started is refused (exit 2), naming `lt queue cancel N
   --running`, which stops it (and stops one being started before its command): only a run of
   yours, or where the person says so. Exit `1` from either says the run is not where you meant
   it (something of it may still run, or it started before it could be taken out): read its
@@ -185,7 +209,11 @@ remove writes that wait.
 
 ## When something is wrong
 
-**Run `lt doctor`** and do what it says to mend it (other than allowing, below).
+**Run `lt doctor`** and do what it says to mend it (other than allowing, below). `lt run: not
+timed (…)` means `lt` could not read its configuration: the command ran, untimed, and its exit
+is its own; `lt doctor` says what is wrong. The configuration is the project's
+`linear-time.toml` with the person's own files, or, where `LINEAR_TIME_CONFIG` is set, that one
+file alone: `lt config files` lists what was read.
 `lt config --for -- CMD ARGS...` says what would govern one command: whether it is timed, how
 it is kept, its estimate, whether it would wait, and whether its class would hold it for later.
 
@@ -195,8 +223,8 @@ it is kept, its estimate, whether it would wait, and whether its class would hol
   filled, a post refused, a run not found).
 - `lt stamp -- CMD`: the command's own status (127 where it was not found).
 - `lt run` and the shims: the command's own status (127 where it was not found, 128 plus the
-  signal where one ended it), but `75` (it waited its turn as long as it
-  may and was not run: try again later), `79` (taken out of the queue by `lt queue leave`, not
+  signal where one ended it), but `75` (under `--then fail`, its wait ran out and
+  it was not run: try again later), `79` (taken out of the queue by `lt queue leave`, not
   run) and `77` (held for its class's window, not run: do not try again).
 - `lt await`: its own, above.
 - `lt queue cancel`: `1` where the run is not where you meant it, above.

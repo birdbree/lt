@@ -29,8 +29,9 @@ keeps are what a version number promises.
   that is said. A script that read the whole log reads it with `--all`, which heads each attempt
   with a line of its own.
 - An estimate that does not rest on runs of what was asked is **borrowed**, and says so
-  wherever it is shown. A kind with no run of its own answered by its call's runs under other
-  kinds, or by a family of calls, and a call answered by a family:
+  where it is shown (but for `lt config --for`, which names where it came from). A kind with
+  no run of its own answered by its call's runs under other kinds, or by a family of calls,
+  and a call answered by a family:
   - `lt estimate` and `lt run` begin the bracket with `borrowed:` and say whose own it is not;
     `--json` gains `borrowing` (null where the estimate is its own), and a call answered by its
     own runs under other kinds says so in `basis`, where it said "runs of the same call";
