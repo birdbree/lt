@@ -212,8 +212,9 @@ remove writes that wait.
 **Run `lt doctor`** and do what it says to mend it (other than allowing, below). `lt run: not
 timed (…)` means `lt` could not read its configuration: the command ran, untimed, and its exit
 is its own; `lt doctor` says what is wrong. The configuration is the project's
-`linear-time.toml` with the person's own files, or, where `LINEAR_TIME_CONFIG` is set, that one
-file alone: `lt config files` lists what was read.
+`linear-time.toml` with the person's own file; where `LINEAR_TIME_CONFIG` names a file, that
+file in place of the project's (the person's own file still applies): `lt config files` lists
+what was read.
 `lt config --for -- CMD ARGS...` says what would govern one command: whether it is timed, how
 it is kept, its estimate, whether it would wait, and whether its class would hold it for later.
 

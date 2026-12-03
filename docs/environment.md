@@ -8,7 +8,7 @@ each exit status means.
 | Variable | What it does |
 | --- | --- |
 | `LINEAR_TIME_ZONE` | the zone, over every file |
-| `LINEAR_TIME_CONFIG` | one configuration file, used alone |
+| `LINEAR_TIME_CONFIG` | one configuration file, read in place of the project's and every directory's (your own file still applies) |
 | `LINEAR_TIME_SHIMS=off` | every shim steps aside |
 | `LINEAR_TIME_MACHINE` | the name the record keeps this machine under |
 | `LINEAR_TIME_GROUP` | the [group](queue/README.md) of every run started from here that names none |

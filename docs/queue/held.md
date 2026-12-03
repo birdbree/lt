@@ -297,8 +297,9 @@ whose configuration no longer reads or whose reader does not answer, one changed
 allowed, a window a file not allowed sets. It prints a line as each drain starts; the drains
 print theirs. Its children are reaped as they end. Its log, where a login item sends it
 (`drain-wait.log` in your state), is cut to its last 256 KiB in place once past 1 MiB. Where
-the runs were held with `LINEAR_TIME_CONFIG` naming a file, that file is used alone, as at any
-use: the checkout's windows are that file's.
+the runs were held with `LINEAR_TIME_CONFIG` naming a file, that file is read in place of the
+project's and every directory's, as at any use (your own file still applies): the checkout's
+windows are that file's and yours.
 
 **`lt queue drain --print-unit launchd|systemd`** prints a unit that keeps `--wait --stand-by`
 going for you (reading no configuration either): launchd's agent (`RunAtLoad`; `KeepAlive` on a failure) or systemd's user service
